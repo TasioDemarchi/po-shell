@@ -450,8 +450,20 @@ export function updateTask(cwd, id, patch = {}, env = process.env) {
     }
   }
   if (next.phase === "delivered" && next.risk === "high") {
-    const review = latestReview(cwd, env);
-    if (!review || review.taskId !== next.id) {
+    let review = null;
+    if (next.review?.id) {
+      const stampedMeta = readJson(
+        path.join(poShellPath(cwd, env), "reviews", next.review.id, "meta.json"),
+        null,
+      );
+      if (stampedMeta && stampedMeta.taskId === next.id) {
+        review = stampedMeta;
+      }
+    }
+    if (!review) {
+      review = reviewForTask(cwd, next.id, env);
+    }
+    if (!review) {
       throw new Error("high-risk delivery requires a frozen review for this task");
     }
   }
@@ -1012,6 +1024,14 @@ export function freezeReview(cwd, { base = "HEAD" } = {}, env = process.env) {
     createdAt: nowIso(),
   };
   writeJson(path.join(dir, "meta.json"), meta);
+  if (meta.taskId) {
+    const task = getTask(cwd, meta.taskId, env);
+    if (task) {
+      updateTask(cwd, meta.taskId, {
+        review: { id: meta.id, hash, risk, at: meta.createdAt },
+      }, env);
+    }
+  }
   appendEvent(cwd, "review.frozen", { id, hash, risk, added, deleted, files: files.length }, env);
   return meta;
 }
@@ -1024,6 +1044,22 @@ export function latestReview(cwd, env = process.env) {
       .filter((f) => f.startsWith("review-"))
       .map((f) => readJson(path.join(dir, f, "meta.json"), null))
       .filter(Boolean)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    return reviews[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** All reviews matching a task id, sorted newest-first; returns the latest or null. */
+export function reviewForTask(cwd, taskId, env = process.env) {
+  const dir = path.join(poShellPath(cwd, env), "reviews");
+  try {
+    const reviews = fs
+      .readdirSync(dir)
+      .filter((f) => f.startsWith("review-"))
+      .map((f) => readJson(path.join(dir, f, "meta.json"), null))
+      .filter((r) => r && r.taskId === taskId)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     return reviews[0] ?? null;
   } catch {

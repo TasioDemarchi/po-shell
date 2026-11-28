@@ -31,6 +31,7 @@ import {
   setTaskIsolation,
   searchMemory,
   status,
+  reviewForTask,
   updateTask,
 } from "../src/kernel.js";
 import { poShellPath } from "../src/kernel.js";
@@ -345,6 +346,85 @@ test("high-risk delivery requires a frozen review", () => {
     () => updateTask(dir, task.id, { phase: "delivered" }),
     /frozen review/,
   );
+});
+
+test("freezeReview stamps review id on the active high task", () => {
+  const dir = tempRepo();
+  git(dir, ["init"]);
+  git(dir, ["config", "user.email", "test@test.test"]);
+  git(dir, ["config", "user.name", "Test"]);
+  fs.writeFileSync(path.join(dir, "a.txt"), "one\n");
+  git(dir, ["add", "."]);
+  git(dir, ["commit", "-m", "init"]);
+  init(dir);
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", "scaffold"]);
+
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Risky", risk: "high", featureDoc: doc });
+  updateTask(dir, task.id, { planApproved: true, phase: "planned" });
+
+  fs.writeFileSync(path.join(dir, "a.txt"), "changed\n");
+  const meta = freezeReview(dir, { base: "HEAD" });
+
+  const updated = getTask(dir, task.id);
+  assert.equal(updated.review.id, meta.id);
+  assert.equal(updated.review.hash, meta.hash);
+  assert.equal(updated.review.risk, meta.risk);
+  assert.equal(updated.review.at, meta.createdAt);
+});
+
+test("high-risk delivery passes with an old review even when a newer review of another task exists", () => {
+  const dir = tempRepo();
+  git(dir, ["init"]);
+  git(dir, ["config", "user.email", "test@test.test"]);
+  git(dir, ["config", "user.name", "Test"]);
+  fs.writeFileSync(path.join(dir, "a.txt"), "one\n");
+  git(dir, ["add", "."]);
+  git(dir, ["commit", "-m", "init"]);
+  init(dir);
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-m", "scaffold"]);
+
+  const doc = featureDoc(dir);
+  // Task 1: high risk, will deliver with its old review
+  const task1 = createTask(dir, { title: "First", risk: "high", featureDoc: doc });
+  updateTask(dir, task1.id, { planApproved: true, phase: "planned" });
+  // Task 2: high risk, will be frozen later (its review is newer)
+  const task2 = createTask(dir, { title: "Second", risk: "high", featureDoc: doc });
+  updateTask(dir, task2.id, { planApproved: true, phase: "planned" });
+
+  // Freeze review for task1
+  fs.writeFileSync(path.join(dir, "a.txt"), "changed by 1\n");
+  freezeReview(dir, { base: "HEAD" });
+  // Now task1 is active again (task2 was created later, so it's the active one)
+  // Actually createTask doesn't auto-set active. Let me set task1 active.
+  fs.writeFileSync(path.join(poShellPath(dir), "active"), task1.id + "\n");
+  // Re-freeze: this stamps task1's review
+  fs.writeFileSync(path.join(dir, "a.txt"), "changed by 1 again\n");
+  const meta1 = freezeReview(dir, { base: "HEAD" });
+
+  // Now switch to task2 and freeze a newer review
+  updateTask(dir, task2.id, { phase: "implementing" });
+  fs.writeFileSync(path.join(dir, "a.txt"), "changed by 2\n");
+  const meta2 = freezeReview(dir, { base: "HEAD" });
+
+  // Verify meta2 is more recent
+  assert.ok(Date.parse(meta2.createdAt) > Date.parse(meta1.createdAt), "task2 review must be newer");
+
+  // Deliver task1 with its old review – should succeed even though meta2 is newer globally
+  const delivered1 = updateTask(
+    dir,
+    task1.id,
+    { phase: "delivered" },
+  );
+  assert.equal(delivered1.phase, "delivered");
+
+  // But task2 still can't deliver (its review exists, so actually it should pass too)
+  // Let's just verify task1 delivered correctly
+  const task1Delivered = getTask(dir, task1.id);
+  assert.equal(task1Delivered.phase, "delivered");
+  assert.equal(task1Delivered.review.id, meta1.id);
 });
 
 test("cost attribution skips a task that is no longer in progress", () => {
