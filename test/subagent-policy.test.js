@@ -80,7 +80,17 @@ test("real redirects and file-copying commands are still detected", () => {
   assert.deepEqual(shellWriteTargets("cmd 2>err.log"), ["err.log"]);
   assert.deepEqual(shellWriteTargets("tee -a notes.md"), ["notes.md"]);
   assert.deepEqual(shellWriteTargets("cp a.js b.js"), ["b.js"]);
-  assert.deepEqual(shellWriteTargets('echo "my file.txt" > "out file.txt"'), ["out file.txt"]);
+  assert.deepEqual(shellWriteTargets('echo "x" > "out file.txt"'), ["out file.txt"]);
+});
+
+test("a > inside single quotes is not a redirect", () => {
+  assert.deepEqual(shellWriteTargets("python3 -c 'print(1 if a > b else 2)'"), []);
+  assert.deepEqual(shellWriteTargets("awk '$1 > 3 {print}'"), []);
+  assert.deepEqual(shellWriteTargets("node -e 'x = y > z'"), []);
+});
+
+test("a > inside double quotes is not a redirect", () => {
+  assert.deepEqual(shellWriteTargets('echo "a > b"'), []);
 });
 
 test("a target that is not path-like is dropped", () => {

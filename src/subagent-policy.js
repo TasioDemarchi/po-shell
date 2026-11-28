@@ -69,12 +69,50 @@ export function shellWriteTargets(command) {
     if (NOT_A_PATH.test(clean)) return;
     targets.push(clean);
   };
-  // `>` and `>>` write; `=>`, `->`, `<-` and `>=` do not. A quoted target keeps
-  // its spaces, so the token is matched with its quotes on.
-  for (const match of value.matchAll(/(>>?)\s*("[^"]*"|'[^']*'|[^\s;&|]+)/g)) {
-    const before = match.index > 0 ? value[match.index - 1] : "";
-    if (before === "=" || before === "-" || before === "<" || before === ">") continue;
-    push(match[2]);
+  // `>` and `>>` write; `=>`, `->`, `<-` and `>=` do not.
+  // A quoted target keeps its spaces, so the token is matched with its quotes on.
+  {
+    let i = 0;
+    const len = value.length;
+    let inSingle = false;
+    let inDouble = false;
+    while (i < len) {
+      const ch = value[i];
+      // Single quote: toggle state, no escapes inside.
+      if (ch === "'" && !inDouble) { inSingle = !inSingle; i++; continue; }
+      // Double quote: toggle state.
+      if (ch === '"' && !inSingle) { inDouble = !inDouble; i++; continue; }
+      // Backslash escape outside single quotes (also inside double quotes).
+      if (ch === '\\' && !inSingle) { i += 2; continue; }
+      // Inside single quotes — nothing is a redirect.
+      if (inSingle) { i++; continue; }
+      // Outside quotes only: check for `>` or `>>`.
+      if (ch === '>' && !inDouble) {
+        const isDouble = i + 1 < len && value[i + 1] === '>';
+        const before = i > 0 ? value[i - 1] : '';
+        if (before !== '=' && before !== '-' && before !== '<' && before !== '>') {
+          // Redirect — skip `>` or `>>`, whitespace, then read target.
+          i += isDouble ? 2 : 1;
+          while (i < len && (value[i] === ' ' || value[i] === '\t' || value[i] === '\n' || value[i] === '\r')) i++;
+          let target = '';
+          if (i < len && (value[i] === '"' || value[i] === "'")) {
+            const q = value[i]; i++;
+            while (i < len) {
+              if (value[i] === '\\' && q === '"') { target += value[i]; i++; if (i < len) { target += value[i]; i++; } }
+              else if (value[i] === q) { target += value[i]; i++; break; }
+              else { target += value[i]; i++; }
+            }
+          } else {
+            while (i < len && value[i] !== ' ' && value[i] !== '\t' && value[i] !== '\n' && value[i] !== '\r' && value[i] !== ';' && value[i] !== '&' && value[i] !== '|') { target += value[i]; i++; }
+          }
+          if (target) push(target);
+          continue;
+        }
+        i += isDouble ? 2 : 1;
+        continue;
+      }
+      i++;
+    }
   }
   for (const match of value.matchAll(/\btee\s+(?:-a\s+)?([^\s;&|]+)/g)) push(match[1]);
   for (const match of value.matchAll(/\bsed\s+-i[^\s]*\s+(?:-e\s+)?\S*\s*([^\s;&|]+)?/g)) push(match[1]);
