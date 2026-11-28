@@ -50,3 +50,21 @@ están trabadas así (`PROJECT.md § Pendiente`).
 - D3 — El gate de `delivered` deja de mirar la última review del repo y busca la última review **de
   esa task**; `freezeReview` además deja el id y el hash en la task para que la entrega no dependa del
   orden en que se congelaron otras.
+
+## Reconciliación histórica (D4)
+
+Cuatro tasks `high` quedaron `ready` con su trabajo ya en `main` y sin ninguna review propia: la
+review se congeló bajo otra task y el gate viejo las bloqueó. No hay diff nuevo que congelar (el
+trabajo está commiteado), así que la review no se puede producir retroactivamente sin inventarla.
+
+La salida es explícita y auditada, no silenciosa: `updateTask` acepta `phase: "delivered"` con
+`reconcile: { reason }` solo cuando la task está `ready`, es `high`, no tiene review y el motivo tiene
+al menos 20 caracteres. Guarda `reconciled: { reason, at }` en la task y registra `task.reconciled`.
+El camino normal no cambia: sin review y sin reconciliación, la entrega sigue rechazándose.
+
+- [ ] **U3 — La reconciliación.** `reconcile` en el gate de `delivered`, evento y tests: rechaza sin
+  motivo, rechaza desde `implementing`, acepta desde `ready` y guarda el motivo. (D4)
+
+- D4 — Las cuatro tasks históricas se cierran con una reconciliación registrada (motivo + prueba en
+  archivos), because no existe una review de su task y fabricar una review de un diff que ya no está
+  sería mentir sobre lo revisado.

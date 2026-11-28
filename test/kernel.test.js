@@ -348,6 +348,65 @@ test("high-risk delivery requires a frozen review", () => {
   );
 });
 
+test("high-risk delivery without review or reconcile rejects", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Risky ship", risk: "high", featureDoc: doc });
+  updateTask(dir, task.id, { planApproved: true, phase: "planned" });
+  // Task is in `planned`, so the phase check fires first.
+  assert.throws(
+    () => updateTask(dir, task.id, { phase: "delivered", reconcile: { reason: "short" } }),
+    /reconciliation from ready phase/,
+  );
+  // Move to ready, then short reason should fail.
+  updateTask(dir, task.id, { phase: "implementing" });
+  updateTask(dir, task.id, { phase: "ready", evidence: [{ ts: new Date().toISOString(), kind: "checks", ok: true }] });
+  assert.throws(
+    () => updateTask(dir, task.id, { phase: "delivered", reconcile: { reason: "short" } }),
+    /reconciliation with a reason of at least 20 characters/,
+  );
+});
+
+test("high-risk delivery from implementing with reconcile rejects", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Risky ship", risk: "high", featureDoc: doc });
+  updateTask(dir, task.id, { planApproved: true, phase: "planned" });
+  updateTask(dir, task.id, { phase: "implementing" });
+  assert.throws(
+    () =>
+      updateTask(dir, task.id, {
+        phase: "delivered",
+        reconcile: { reason: "a valid reconciliation reason with at least twenty characters" },
+      }),
+    /reconciliation from ready phase/,
+  );
+});
+
+test("high-risk delivery from ready with reconcile accepts and saves reconciled", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Risky ship", risk: "high", featureDoc: doc });
+  updateTask(dir, task.id, { planApproved: true, phase: "planned" });
+  const implementingAt = new Date().toISOString();
+  updateTask(dir, task.id, { phase: "implementing" });
+  const evidenceTs = new Date(Date.parse(implementingAt) + 1000).toISOString();
+  updateTask(dir, task.id, { phase: "ready", evidence: [{ ts: evidenceTs, kind: "checks", ok: true }] });
+  const reconciled = updateTask(dir, task.id, {
+    phase: "delivered",
+    reconcile: { reason: "a valid reconciliation reason with at least twenty characters" },
+  });
+  assert.equal(reconciled.phase, "delivered");
+  assert.ok(reconciled.reconciled);
+  assert.equal(reconciled.reconciled.reason, "a valid reconciliation reason with at least twenty characters");
+  assert.ok(reconciled.reconciled.at);
+  assert.equal(reconciled.reconcile, undefined);
+  const got = getTask(dir, task.id);
+  assert.ok(got.reconciled);
+  assert.equal(got.reconciled.reason, "a valid reconciliation reason with at least twenty characters");
+  assert.equal(got.reconcile, undefined);
+});
+
 test("freezeReview stamps review id on the active high task", () => {
   const dir = tempRepo();
   git(dir, ["init"]);

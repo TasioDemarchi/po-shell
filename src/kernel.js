@@ -464,13 +464,33 @@ export function updateTask(cwd, id, patch = {}, env = process.env) {
       review = reviewForTask(cwd, next.id, env);
     }
     if (!review) {
-      throw new Error("high-risk delivery requires a frozen review for this task");
+      if (patch.reconcile === undefined) {
+        // No reconcile patch: just reject with the original review error.
+        throw new Error("high-risk delivery requires a frozen review for this task");
+      }
+      // Reconciliation path: accepted only when the task is still in `ready`,
+      // no review exists, and an explicit reconcile reason is provided.
+      const reason = patch.reconcile.reason;
+      const trimmed = typeof reason === "string" ? reason.trim() : "";
+      if (task.phase !== "ready") {
+        throw new Error("reconciliation from ready phase");
+      }
+      if (!trimmed || trimmed.length < 20) {
+        throw new Error(
+          "reconciliation with a reason of at least 20 characters",
+        );
+      }
+      next.reconciled = { reason: trimmed, at: next.updatedAt };
+      delete next.reconcile;
     }
   }
   writeJson(path.join(tasksDir(cwd, env), `${task.id}.json`), next);
   // The pointer moves only once the patch landed: a rejected patch (invalid phase,
   // ready without evidence, the feature_doc gate) leaves it exactly where it was.
   if (explicit && activeTaskId(cwd, env) !== task.id) setActiveTask(cwd, task.id, env);
+  if (next.reconciled) {
+    appendEvent(cwd, "task.reconciled", { id: next.id, reason: next.reconciled.reason }, env);
+  }
   appendEvent(cwd, "task.updated", { id: task.id, phase: next.phase, patch: cleanPatch }, env);
   return next;
 }
