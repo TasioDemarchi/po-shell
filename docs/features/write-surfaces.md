@@ -60,3 +60,7 @@ toda excepción nueva a una guarda se aprueba explícitamente.
 - Abrir cualquier ruta de código al padre.
 - Permitir que un hijo escriba markdown.
 - Cambiar el perfil `inline`.
+
+## Decisions
+
+- D1 — Modelos por rol fijados en la config del proyecto: explorer y worker en nan/qwen3.6; reviewer en nan/glm5.3-flash (el reviewer nunca más débil que el cambio que revisa).
