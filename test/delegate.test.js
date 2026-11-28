@@ -627,6 +627,18 @@ test("readContextFiles reads real files and skips missing ones", () => {
   assert.equal(result.blocks[0].truncated, false);
 });
 
+test("readContextFiles gives reason 'unreadable' for directories and keeps 'missing' for ENOENT", () => {
+  const dir = tempDir("po-shell-readctx-dir-");
+  const sub = path.join(dir, "subdir");
+  fs.mkdirSync(sub);
+
+  const result = readContextFiles(dir, ["subdir", "nope.txt"], { maxFileBytes: 8192, maxTotalBytes: 24_576 });
+  assert.equal(result.skipped.length, 2);
+  assert.equal(result.skipped.find((s) => s.path === "subdir")?.reason, "unreadable");
+  assert.equal(result.skipped.find((s) => s.path === "nope.txt")?.reason, "missing");
+  assert.equal(result.blocks.length, 0);
+});
+
 test("readContextFiles truncates to maxFileBytes without splitting a multibyte char", () => {
   const dir = tempDir("po-shell-readctx-");
   // ñ is 2 bytes; build a string whose byte length is 10

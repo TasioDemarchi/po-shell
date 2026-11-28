@@ -325,8 +325,8 @@ export function readContextFiles(cwd, files, { maxFileBytes = 8192, maxTotalByte
     let content;
     try {
       content = fs.readFileSync(resolved, "utf8");
-    } catch {
-      skipped.push({ path: file, reason: "missing" });
+    } catch (error) {
+      skipped.push({ path: file, reason: error?.code === "ENOENT" ? "missing" : "unreadable" });
       continue;
     }
 
