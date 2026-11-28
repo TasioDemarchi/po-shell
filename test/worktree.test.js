@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { branchName, createWorktree, removeWorktree, worktreeChanges, worktreePath } from "../src/worktree.js";
+import { createSubagentScratch } from "../src/scratch.js";
 
 function repo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "po-shell-wt-repo-"));
@@ -62,4 +63,30 @@ test("creating a worktree without scratch fails instead of guessing a path", () 
   const result = createWorktree(repo(), { id: "run-2" });
   assert.equal(result.ok, false);
   assert.match(result.error, /scratch/);
+});
+
+test("worktree survives scratch.cleanup when stored under project state dir", () => {
+  const repoDir = repo();
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "po-shell-wt-state-"));
+  try {
+    const scratch = createSubagentScratch({ PO_SHELL_TMP: stateDir });
+    const made = createWorktree(repoDir, { id: "run-persist", dir: path.join(stateDir, "worktrees") });
+    assert.equal(made.ok, true, made.error);
+
+    // Write a change inside the worktree
+    fs.writeFileSync(path.join(made.path, "delta.txt"), "survives cleanup\n");
+
+    // Clean the scratch — worktree dir must remain
+    scratch.cleanup();
+    assert.ok(fs.existsSync(made.path), "worktree dir must survive scratch cleanup");
+
+    // The change is visible
+    const changes = worktreeChanges(made.path);
+    assert.equal(changes.ok, true, changes.error);
+    assert.ok(changes.files.some((f) => f.includes("delta.txt")), "worktreeChanges shows the modified file");
+
+    removeWorktree(repoDir, made.path, { branch: made.branch });
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
 });

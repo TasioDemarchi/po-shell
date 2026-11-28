@@ -790,10 +790,21 @@ pase el modelo. La decisión es del humano y tiene dos caminos equivalentes:
 
 Cuando conviene recomendarlo, el orquestador muestra el comando exacto
 (`isolationCommand(task)`), no "podrías aislar la tarea". Con la tarea aislada, el hijo corre en
-`git worktree add` dentro de su scratch: recibe una rama `po-shell/<run>` y un directorio propio, y el
-`git status` del padre no cambia. Al terminar, el padre reporta la ruta, la rama y los archivos
-tocados; mergear o descartar (`git worktree remove --force` + `git branch -D`) es una decisión del
-humano, no del agente.
+`git worktree add` fuera del proyecto y del scratch
+(`~/.po-shell/worktrees/<id>/worktree-<run>`): el scratch es temporal y se borra al terminar la
+delegación, el worktree no; el estado del proyecto tampoco lo aloja porque `po-shell backup` lo copia
+entero. Recibe una rama `po-shell/<run>` y un directorio propio, y el `git status` del padre no cambia.
+
+Al terminar —también cuando falla por `turns_exceeded`, timeout o error— el padre reporta la ruta, la
+rama y los archivos tocados. Mergear o descartar es una decisión del humano, no del agente:
+
+```bash
+git worktree remove --force ~/.po-shell/worktrees/<id>/worktree-<run>
+git branch -D po-shell/<run>
+```
+
+Los worktrees se acumulan hasta que el humano los descarta; `po-shell scratch clean` no los toca
+porque no son scratch.
 
 Su contrato es el de `gentle-ai-verify`: prepara la copia con
 `tar --exclude=./.git -cf - . | tar -xf - -C "$s/work"`, corre con `env -i`, y devuelve veredicto por

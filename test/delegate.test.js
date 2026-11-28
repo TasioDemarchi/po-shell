@@ -424,6 +424,38 @@ test("partialReport says what the child did, not only what it was saying", () =>
   assert.ok(!bare.includes("progress:"));
 });
 
+test("partialReport with worktree prints path, branch and discard", () => {
+  // Worktree exists but diffStat is empty → clean worktree, not "not attributable"
+  const withWtClean = partialReport({
+    status: "turns_exceeded",
+    turns: 5,
+    maxTurns: 5,
+    worktree: { path: "/tmp/wt", branch: "po-shell/run-x" },
+  });
+  assert.ok(withWtClean.includes("worktree: /tmp/wt (branch po-shell/run-x)"));
+  assert.ok(withWtClean.includes("discard: git worktree remove --force /tmp/wt && git branch -D po-shell/run-x"));
+  assert.ok(withWtClean.includes("changed so far (uncommitted): none — the child's worktree is clean."));
+  assert.ok(!withWtClean.includes("not attributable"));
+
+  // Worktree exists with diffStat → diff is shown
+  const withWtDiff = partialReport({
+    status: "turns_exceeded",
+    turns: 5,
+    maxTurns: 5,
+    worktree: { path: "/tmp/wt", branch: "po-shell/run-x" },
+    diffStat: " a.txt | 1 +",
+  });
+  assert.ok(withWtDiff.includes("changed so far (uncommitted):"));
+  assert.ok(withWtDiff.includes("a.txt | 1 +"));
+  assert.ok(!withWtDiff.includes("not attributable"));
+
+  // No worktree → "not attributable"
+  const withoutWt = partialReport({ status: "turns_exceeded", turns: 5, maxTurns: 5 });
+  assert.ok(withoutWt.includes("not attributable"));
+  assert.ok(!withoutWt.includes("worktree:"));
+  assert.ok(!withoutWt.includes("discard:"));
+});
+
 test("partialReport does not attribute the parent's diff to the child", () => {
   // Sin worktree aislado no hay diff del hijo: decirlo, no mostrar el del padre.
   const without = partialReport({ status: "turns_exceeded", turns: 1, maxTurns: 1, diffStat: "" });

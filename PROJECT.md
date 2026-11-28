@@ -141,7 +141,7 @@ La task activa es la que se nombra, y el estado muestra las otras en curso.
 | Scope `personal` | Tercer scope además de `project` y `global`. |
 | Deduplicación y `topic_key` | Evitar memorias repetidas y actualizar por tema. |
 | `po-shell checks set "<comando>"` | Agregar checks sin editar JSON a mano. |
-| Artefactos de scratch | Registrar worktrees creados por la sesión y limpiarlos con confirmación. |
+| Artefactos de scratch | Registrar los worktrees creados por la sesión y limpiarlos con confirmación. Desde `worktree-retention` viven en `~/.po-shell/worktrees/<id>/` (fuera del scratch y del backup) y sobreviven a la delegación; falta el registro y el comando de limpieza. |
 | Quarantine de subagentes | Token de inicio de proceso para no confundir PID reutilizado. |
 | Guard de `TMPDIR` en bash | Detectar `TMPDIR=...` dentro del repo también en comandos, no solo en tests. |
 | Scratch en Windows | Validar permisos, locks y rutas largas con más casos reales. |

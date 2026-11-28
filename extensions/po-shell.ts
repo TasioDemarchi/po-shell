@@ -77,6 +77,7 @@ import {
   updateTask,
 } from "../src/kernel.js";
 import { addDiscoveryBytes, bumpDiscovery } from "../src/discovery.js";
+import { poShellHome } from "../src/project.js";
 
 function text(value: string) {
   return { content: [{ type: "text" as const, text: value }], details: undefined };
@@ -1281,7 +1282,8 @@ export default function poShellExtension(pi: ExtensionAPI) {
         let childCwd = ctx.cwd;
         let worktree: any = null;
         if (isolation === "worktree") {
-          worktree = createWorktree(ctx.cwd, { id: runSeed, dir: childScratch?.dir, env: process.env });
+          const worktreeBase = path.join(poShellHome(process.env), "worktrees", path.basename(poShellPath(ctx.cwd)));
+          worktree = createWorktree(ctx.cwd, { id: runSeed, dir: worktreeBase, env: process.env });
           if (!worktree.ok) {
             return {
               ...text(`po_shell_delegate: no se pudo aislar la tarea en un worktree: ${worktree.error}`),
@@ -1401,6 +1403,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
                 notes: result.notes ?? [],
                 diffStat,
                 artifactPath: artifact?.resultPath ?? "",
+                worktree: worktree ? { path: worktree.path, branch: worktree.branch } : null,
               }),
             ]
               .filter(Boolean)

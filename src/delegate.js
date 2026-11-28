@@ -119,7 +119,7 @@ export function buildMission({
  * `text` on a killed child is whatever it was saying when the axe fell, so the
  * notes and the pending work are what make the handoff usable.
  */
-export function partialReport({ status, turns = 0, maxTurns = 0, text = "", notes = [], diffStat = "", artifactPath = "" } = {}) {
+export function partialReport({ status, turns = 0, maxTurns = 0, text = "", notes = [], diffStat = "", artifactPath = "", worktree = null } = {}) {
   const reason = String(status ?? "partial");
   const budget = maxTurns ? ` (${turns}/${maxTurns} turns)` : "";
   const last = String(text ?? "").trim();
@@ -132,9 +132,14 @@ export function partialReport({ status, turns = 0, maxTurns = 0, text = "", note
   }
   // An unattributed diff is worse than no diff: without its own worktree the
   // only tree to look at is the parent's, and that one was already dirty.
+  if (worktree?.path) {
+    lines.push("", `worktree: ${worktree.path} (branch ${worktree.branch})`, `discard: git worktree remove --force ${worktree.path} && git branch -D ${worktree.branch}`);
+  }
   const diff = String(diffStat ?? "").trim();
   if (diff) {
     lines.push("", `changed so far (uncommitted):`, diff);
+  } else if (worktree?.path) {
+    lines.push("", "changed so far (uncommitted): none — the child's worktree is clean.");
   } else {
     lines.push(
       "",
