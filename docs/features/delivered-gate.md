@@ -62,7 +62,7 @@ La salida es explícita y auditada, no silenciosa: `updateTask` acepta `phase: "
 al menos 20 caracteres. Guarda `reconciled: { reason, at }` en la task y registra `task.reconciled`.
 El camino normal no cambia: sin review y sin reconciliación, la entrega sigue rechazándose.
 
-- [ ] **U3 — La reconciliación.** `reconcile` en el gate de `delivered`, evento y tests: rechaza sin
+- [x] **U3 — La reconciliación.** `reconcile` en el gate de `delivered`, evento y tests: rechaza sin
   motivo, rechaza desde `implementing`, acepta desde `ready` y guarda el motivo. (D4)
 
 - D4 — Las cuatro tasks históricas se cierran con una reconciliación registrada (motivo + prueba en
