@@ -72,7 +72,10 @@ lo que ya estaba sucio; y no hay validación de presupuesto contra el tamaño de
 | **Turno de cierre** | Al llegar al techo, un último turno pide el reporte y recién ahí se mata | El trabajo deja de perderse (el run 1 estaba verde) | Un turno más de techo |
 | **Misión con parche** | El padre diagnostica y manda el código exacto | El hijo edita en 1–2 turnos | Contexto y créditos del padre |
 | **Explorer antes** | Una fase de exploración produce el parche; el worker lo aplica | El padre no quema contexto | Un run más (~1.3 cr) |
-| **Paralelo por unidades** | Dos workers sobre superficies disjuntas a la vez | Pared de reloj | Doble costo de lectura; riesgo de conflicto |
+
+El paralelo por unidades quedó **descartado** (ver `PROJECT.md § Descartado`): la key de NaN admite 60
+requests/min y padre + hijos la comparten, así que dos workers se frenan entre sí antes de ahorrar
+tiempo.
 
 ### La estrategia recomendada
 
@@ -84,7 +87,7 @@ lo que ya estaba sucio; y no hay validación de presupuesto contra el tamaño de
    conducta + 3 de cierre, acotado por el techo del rol. Si el padre pide menos, el kernel avisa antes
    de lanzar en vez de descubrirlo en el reporte.
 4. **Regla de misión, no de kernel:** si el padre ya sabe el parche, lo manda escrito; si no, manda
-   primero un explorer. El paralelo queda para unidades disjuntas con el parche de cada una ya conocido.
+   primero un explorer. Se delega **de a uno**: el paralelo no entra por el techo de 60 requests/min.
 
 ### Lo que quedó implementado en el primer corte
 
