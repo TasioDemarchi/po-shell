@@ -813,8 +813,17 @@ advisories aparte, lo que no corrió y las rutas de scratch para que el padre la
 
 Los hijos corren con `--no-context-files`: **no leen el `AGENTS.md` del proyecto** ni comparten el
 historial del padre. Por eso cada misión lleva un bloque corto con las instrucciones, los comandos de
-build/test, el layout y las convenciones que no se descubren leyendo el código. Se nombra el archivo
-en lugar de pegarlo: el bloque ideal ronda los 200 tokens.
+build/test, el layout y las convenciones que no se descubren leyendo el código. Las convenciones de
+`AGENTS.md` viajan inlineadas (hasta 16 KiB) porque pegarlas una vez es más barato que hacerlas leer.
+
+Los `context_files` viajan **con su contenido**: el kernel los lee del disco (no el padre) con tope de
+8 KiB por archivo y 24 KiB total, corta en borde UTF-8 y saltea las rutas inexistentes. La misión los
+incrusta entre `-----BEGIN <path>-----` y `-----END <path>-----`, avisa si truncó y ordena no releerlos
+salvo para un rango que haya quedado afuera. El padre sigue pasando rutas, no contenido.
+
+`max_turns` tiene un **piso derivado de la misión**: `2 × context_files + 2 × DONE WHEN + 3`, acotado
+por el techo del rol. Si el padre pide menos, la delegación **no se lanza** y el error dice el número
+exacto a usar (o que achique la misión). Sin `max_turns`, rige el techo del rol.
 
 El reporte que entra al contexto del padre está **capado** (16 KiB por defecto, `reportMaxBytes` en
 la config): cabeza + cola + el path del artefacto con el texto completo. Un reporte JSON nunca se

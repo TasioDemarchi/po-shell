@@ -158,6 +158,26 @@ export function validateMission({ role, task, done, buildTest, surfaces, context
   return { ok: errors.length === 0, errors, rules };
 }
 
+/** The budget floor for a mission: at least 3 turns plus a surcharge per context file and done item. */
+export function missionFloor(role, { files = 0, done = 0 } = {}) {
+  const rules = roleRules(role);
+  return Math.min(2 * files + 2 * done + 3, rules.maxTurns);
+}
+
+/** Check whether a requested budget is acceptable for the mission's context. */
+export function budgetCheck(role, { requested = 0, files = 0, done = 0 } = {}) {
+  const rules = roleRules(role);
+  const floor = missionFloor(role, { files, done });
+  if (requested <= 0) return { ok: true, floor, ceiling: rules.maxTurns, message: "" };
+  if (requested >= floor) return { ok: true, floor, ceiling: rules.maxTurns, message: "" };
+  return {
+    ok: false,
+    floor,
+    ceiling: rules.maxTurns,
+    message: `max_turns=${requested} is below the mission floor (${floor} for ${files} context files and ${done} DONE WHEN items). Raise max_turns to at least ${floor} or cut the mission.`,
+  };
+}
+
 /** True when `target` (absolute) sits under one of the granted prefixes (absolute). */
 export function withinPrefixes(target, prefixes) {
   const value = String(target ?? "").replace(/\\/g, "/").replace(/\/$/, "");

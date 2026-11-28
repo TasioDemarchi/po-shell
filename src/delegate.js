@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 export function addUsage(total, usage) {
   if (!usage) return total;
@@ -38,17 +40,20 @@ function assistantText(message) {
  * root AGENTS.md is a whole document, and the child pays for every byte on
  * every turn of its cached prefix.
  */
+function sliceUtf8(text, maxBytes) {
+  if (maxBytes <= 0) return "";
+  const raw = Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
+  if (raw.includes("\uFFFD")) return raw.slice(0, raw.lastIndexOf("\uFFFD")).trimEnd();
+  return raw;
+}
+
 function conventionsSection(conventions, maxBytes) {
   const full = String(conventions ?? "").trim();
   if (!full) return [];
   let body = full;
   const bytes = Buffer.byteLength(full, "utf8");
   if (bytes > maxBytes) {
-    body = Buffer.from(full, "utf8").subarray(0, maxBytes).toString("utf8");
-    // A slice in the middle of a character leaves U+FFFD: drop the broken tail
-    // so the cut is on a character boundary and nothing is delivered corrupt.
-    if (body.includes("\uFFFD")) body = body.slice(0, body.lastIndexOf("\uFFFD"));
-    body = body.trimEnd();
+    body = sliceUtf8(full, maxBytes);
   }
   const section = [
     "PROJECT CONVENTIONS (AGENTS.md)",
@@ -78,16 +83,30 @@ export function buildMission({
   surfaces = [],
   done = [],
   outOfScope = "",
+  contextContents = [],
   maxTurns,
 } = {}) {
   const files = (Array.isArray(contextFiles) ? contextFiles : []).map((file) => String(file).trim()).filter(Boolean);
   const items = (Array.isArray(done) ? done : []).map((item) => String(item).trim()).filter(Boolean);
+  const blocks = (Array.isArray(contextContents) ? contextContents : []).filter((b) => b && typeof b.content === "string");
   const lines = [`MISSION (role: ${role}):`, String(task ?? "").trim()];
 
   const context = [];
   if (files.length) context.push(`- Instructions: ${files.join(", ")}`);
   if (buildTest) context.push(`- Build/test: ${buildTest}`);
-  if (context.length) lines.push("", "CONTEXT (read before touching anything)", ...context);
+  if (context.length) {
+    lines.push("", "CONTEXT (read before touching anything)", ...context);
+    if (blocks.length) {
+      lines.push("", "- These files are inlined below. Do not re-read them unless you need a range that was truncated.");
+      for (const block of blocks) {
+        const truncated = block.truncated ? " (truncated to " + block.kept + " of " + block.bytes + " bytes)" : "";
+        lines.push("");
+        lines.push("-----BEGIN " + block.path + truncated + "-----");
+        lines.push(block.content);
+        lines.push("-----END " + block.path + "-----");
+      }
+    }
+  }
 
   // Right after CONTEXT: the project's own rules reach the child without a turn.
   lines.push(...conventionsSection(conventions, DEFAULT_CONVENTIONS_MAX_BYTES));
@@ -294,6 +313,56 @@ export function delegationMeta({
     contextFiles: Array.isArray(contextFiles) ? [...contextFiles] : [],
     notes: Array.isArray(notes) ? [...notes] : [],
   };
+}
+
+export function readContextFiles(cwd, files, { maxFileBytes = 8192, maxTotalBytes = 24_576 } = {}) {
+  const blocks = [];
+  const skipped = [];
+  let totalBytes = 0;
+
+  for (const file of files) {
+    const resolved = path.resolve(cwd, file);
+    let content;
+    try {
+      content = fs.readFileSync(resolved, "utf8");
+    } catch {
+      skipped.push({ path: file, reason: "missing" });
+      continue;
+    }
+
+    const originalBytes = Buffer.byteLength(content, "utf8");
+    let truncated = false;
+    let kept = originalBytes;
+
+    if (originalBytes > maxFileBytes) {
+      content = sliceUtf8(content, maxFileBytes);
+      truncated = true;
+    }
+
+    kept = Buffer.byteLength(content, "utf8");
+
+    const room = maxTotalBytes - totalBytes;
+    if (room <= 0) {
+      skipped.push({ path: file, reason: "total cap" });
+      continue;
+    }
+
+    if (kept > room) {
+      content = sliceUtf8(content, room);
+      kept = Buffer.byteLength(content, "utf8");
+      truncated = true;
+    }
+
+    if (kept === 0) {
+      skipped.push({ path: file, reason: "total cap" });
+      continue;
+    }
+
+    totalBytes += kept;
+    blocks.push({ path: file, content, bytes: originalBytes, kept, truncated });
+  }
+
+  return { blocks, totalBytes, skipped };
 }
 
 export function runPiJson(cwd, args, options = {}) {

@@ -33,7 +33,7 @@ import {
 import { applyUiMode, panelMode, setPanelMode, uiMode } from "../src/ui.js";
 import { activeDirectives, getContext, searchContext } from "../src/context.js";
 import { confirmDestructive, planApprovalTitle, PLAN_APPROVE, PLAN_REJECT } from "../src/confirm.js";
-import { buildMission, buildSubagentArgs, capReport, delegationMeta, partialReport, runPiJson, usageTotal } from "../src/delegate.js";
+import { buildMission, buildSubagentArgs, capReport, delegationMeta, partialReport, readContextFiles, runPiJson, usageTotal } from "../src/delegate.js";
 import { formatCredits, costSummary, recordCost } from "../src/costs.js";
 import { createSubagentScratch } from "../src/scratch.js";
 import { memoryAction, taskAction } from "../src/tool-defaults.js";
@@ -44,7 +44,7 @@ import { planLines, sessionMetrics, statsLines } from "../src/stats.js";
 import { windowFrame, windowWidth } from "../src/window.js";
 import { askOptions, isFollowUp } from "../src/decisions.js";
 import { looksUnfilled } from "../src/scaffold.js";
-import { roleBudgets, roleTools, validateMission } from "../src/subagent-roles.js";
+import { budgetCheck, roleBudgets, roleTools, validateMission } from "../src/subagent-roles.js";
 import { createWorktree, worktreeChanges } from "../src/worktree.js";
 import { fetchUsage } from "../src/nan-usage.js";
 import {
@@ -1230,8 +1230,8 @@ export default function poShellExtension(pi: ExtensionAPI) {
         (params.context_files ?? []).map((value: string) => String(value).trim()),
       );
       const buildTest = String(params.build_test ?? "").trim();
-      // The contract is a kernel predicate, not a paragraph: a delegation that
-      // fails it never launches, for any role.
+      // Contract first, then budget, then context: the child only needs content
+      // if the delegation is valid.
       const contract = validateMission({
         role: params.role,
         task: params.task,
@@ -1247,6 +1247,12 @@ export default function poShellExtension(pi: ExtensionAPI) {
           isError: true,
         };
       }
+      const budget = budgetCheck(params.role, { requested: params.max_turns ?? 0, files: contextFiles.length, done: done.length });
+      if (!budget.ok) {
+        return { ...text(`po_shell_delegate: ${budget.message}`), isError: true };
+      }
+      // Read context files so the mission carries their content inline.
+      const { blocks: contextBlocks } = readContextFiles(ctx.cwd, contextFiles);
       const prompt = buildMission({
         role: params.role,
         task: params.task,
@@ -1256,6 +1262,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
         surfaces,
         done,
         outOfScope: String(params.out_of_scope ?? ""),
+        contextContents: contextBlocks,
         maxTurns: budgets.maxTurns,
       });
       const args = buildSubagentArgs({

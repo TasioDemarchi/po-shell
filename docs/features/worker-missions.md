@@ -121,6 +121,22 @@ el turno no alcanzó ni para leer, y ahí quedó a la vista que el reporte parci
 - [x] **U6 — El diff atribuido.** Sin worktree aislado no se colecta el diff del padre: el reporte
       dice «not attributable» y manda al padre a mirar su propio árbol. (D1)
 
+### Segundo corte: el material y el número (D2)
+
+Medido en el primer corte, la lectura seguía costando medio presupuesto. Ahora:
+
+- Los `context_files` viajan **con su contenido**: el kernel los lee (8 KiB por archivo, 24 KiB total,
+  corte en borde UTF-8, rutas inexistentes salteadas) y la misión los incrusta entre
+  `-----BEGIN <path>-----` y `-----END <path>-----` con la orden de no releerlos. El padre aporta
+  rutas; el contenido no entra en su contexto.
+- El presupuesto tiene **piso derivado**: `2 × archivos + 2 × DONE WHEN + 3`, acotado por el techo del
+  rol. Si el padre pide menos, la delegación se rechaza antes de lanzar con el número exacto.
+
+- [x] **U7 — El contenido inlineado.** `readContextFiles` y `buildMission(contextContents)`, cableado en
+      el tool. Tests de lectura, truncado multibyte, tope total y marcadores. (D2)
+- [x] **U8 — El piso de turnos.** `missionFloor` y `budgetCheck` en `subagent-roles.js`, rechazo antes
+      de lanzar en el tool. Tests de la fórmula y del mensaje. (D2)
+
 ## Out of scope
 
 - Cambiar la matriz de roles o los modelos.
@@ -129,3 +145,4 @@ el turno no alcanzó ni para leer, y ahí quedó a la vista que el reporte parci
 ## Decisions
 
 - D1 — El turno de cierre va primero: al llegar al techo el kernel no mata, la misión declara el presupuesto en turnos y el hijo gana un turno final para reportar. El inline de context_files y el presupuesto derivado quedan para después, medidos contra este cambio.
+- D2 — La misión del hijo lleva inlineado el contenido de sus context_files (lo lee el kernel, no el padre) y el presupuesto de turnos se deriva de la misión: el padre no puede pedir menos que el piso sin que la delegación se rechace antes de lanzar.

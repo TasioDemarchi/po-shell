@@ -9,6 +9,7 @@ import {
   capReport,
   delegationMeta,
   partialReport,
+  readContextFiles,
   runPiJson,
   usageTotal,
 } from "../src/delegate.js";
@@ -605,4 +606,150 @@ test("the delegate tool declares every mission parameter its execute reads", () 
     assert.ok(read.has(key), `the mission contract reads ${key}`);
     assert.ok(declared.has(key), `the mission contract declares ${key}`);
   }
+});
+
+/* -------------------------- readContextFiles -------------------------- */
+
+test("readContextFiles reads real files and skips missing ones", () => {
+  const dir = tempDir("po-shell-readctx-");
+  fs.writeFileSync(path.join(dir, "a.txt"), "hello");
+  fs.writeFileSync(path.join(dir, "b.txt"), "world");
+
+  const result = readContextFiles(dir, ["a.txt", "b.txt", "missing.txt"], { maxFileBytes: 8192, maxTotalBytes: 24_576 });
+  assert.equal(result.skipped.length, 1);
+  assert.equal(result.skipped[0].path, "missing.txt");
+  assert.equal(result.skipped[0].reason, "missing");
+  assert.equal(result.blocks.length, 2);
+  assert.equal(result.blocks[0].path, "a.txt");
+  assert.equal(result.blocks[0].content, "hello");
+  assert.equal(result.blocks[0].bytes, 5);
+  assert.equal(result.blocks[0].kept, 5);
+  assert.equal(result.blocks[0].truncated, false);
+});
+
+test("readContextFiles truncates to maxFileBytes without splitting a multibyte char", () => {
+  const dir = tempDir("po-shell-readctx-");
+  // ñ is 2 bytes; build a string whose byte length is 10
+  const content = "ab" + "\u00f1".repeat(3); // 2 + 6 = 8 bytes
+  fs.writeFileSync(path.join(dir, "file.txt"), content);
+
+  // 4 bytes max: should cut cleanly, no U+FFFD
+  const result = readContextFiles(dir, ["file.txt"], { maxFileBytes: 4 });
+  assert.equal(result.blocks.length, 1);
+  const block = result.blocks[0];
+  assert.equal(block.bytes, 8);
+  assert.equal(block.kept, 4);
+  assert.equal(block.truncated, true);
+  assert.ok(!block.content.includes("\uFFFD"));
+});
+
+test("readContextFiles respects maxTotalBytes and truncates when room is left", () => {
+  const dir = tempDir("po-shell-readctx-");
+  fs.writeFileSync(path.join(dir, "a.txt"), "aaa"); // 3 bytes
+  fs.writeFileSync(path.join(dir, "b.txt"), "bbbbbb"); // 6 bytes
+
+  const result = readContextFiles(dir, ["a.txt", "b.txt"], { maxFileBytes: 1024, maxTotalBytes: 5 });
+  assert.equal(result.blocks.length, 2);
+  assert.equal(result.blocks[0].path, "a.txt");
+  assert.equal(result.blocks[0].kept, 3);
+  assert.equal(result.blocks[1].path, "b.txt");
+  assert.equal(result.blocks[1].kept, 2);
+  assert.equal(result.blocks[1].truncated, true);
+  assert.equal(result.totalBytes, 5);
+  assert.equal(result.skipped.length, 0);
+});
+
+test("readContextFiles truncates at multibyte boundary without U+FFFD", () => {
+  const dir = tempDir("po-shell-readctx-");
+  // "ab" + "ñ".repeat(3) = 2 + 6 = 8 bytes
+  const content = "ab" + "\u00f1".repeat(3);
+  assert.equal(Buffer.byteLength(content, "utf8"), 8);
+  fs.writeFileSync(path.join(dir, "file.txt"), content);
+
+  // maxFileBytes: 5 → room for 5 bytes, but sliceUtf8 cuts at char boundary
+  // "ab" = 2 bytes, first "ñ" starts at byte 2 and is 2 bytes: bytes 0-3 = "abñ"
+  const result = readContextFiles(dir, ["file.txt"], { maxFileBytes: 5 });
+  assert.equal(result.blocks.length, 1);
+  const block = result.blocks[0];
+  assert.equal(block.bytes, 8);
+  assert.equal(block.content, "ab\u00f1"); // "abñ"
+  assert.equal(block.kept, 4); // 2 + 2
+  assert.equal(block.truncated, true);
+  assert.ok(!block.content.includes("\uFFFD"));
+});
+
+test("readContextFiles truncates to fit in remaining room, skips only when zero", () => {
+  const dir = tempDir("po-shell-readctx-");
+  fs.writeFileSync(path.join(dir, "a.txt"), "aaaaaa"); // 6 bytes
+
+  // maxTotalBytes: 5, file is 6 → truncated to 5 bytes, added
+  const result = readContextFiles(dir, ["a.txt"], { maxFileBytes: 1024, maxTotalBytes: 5 });
+  assert.equal(result.blocks.length, 1);
+  assert.equal(result.blocks[0].kept, 5);
+  assert.equal(result.blocks[0].truncated, true);
+  assert.equal(result.skipped.length, 0);
+  assert.equal(result.totalBytes, 5);
+
+  // After a 5-byte block, next file: room = 0 → skip
+  fs.writeFileSync(path.join(dir, "b.txt"), "bbbbbb"); // 6 bytes
+  const result2 = readContextFiles(dir, ["a.txt", "b.txt"], { maxFileBytes: 1024, maxTotalBytes: 5 });
+  assert.equal(result2.blocks.length, 1);
+  assert.equal(result2.skipped.length, 1);
+  assert.equal(result2.skipped[0].reason, "total cap");
+});
+
+/* -------------------------- buildMission with contextContents ----------- */
+
+test("buildMission embeds context files with BEGIN/END markers", () => {
+  const mission = buildMission({
+    role: "worker",
+    task: "fix the frame",
+    contextFiles: ["src/a.js"],
+    buildTest: "npm test",
+    contextContents: [
+      { path: "src/a.js", content: "export function frame() {}", bytes: 28, kept: 28, truncated: false },
+    ],
+  });
+  assert.ok(mission.includes("-----BEGIN src/a.js-----"));
+  assert.ok(mission.includes("export function frame() {}"));
+  assert.ok(mission.includes("-----END src/a.js-----"));
+  assert.ok(mission.includes("These files are inlined below. Do not re-read them unless you need a range that was truncated."));
+});
+
+test("buildMission marks truncated blocks on the BEGIN line", () => {
+  const mission = buildMission({
+    role: "worker",
+    task: "x",
+    contextFiles: ["big.txt"],
+    buildTest: "npm test",
+    contextContents: [
+      { path: "big.txt", content: "hello", bytes: 100, kept: 50, truncated: true },
+    ],
+  });
+  assert.ok(mission.includes("-----BEGIN big.txt (truncated to 50 of 100 bytes)-----"));
+});
+
+test("buildMission without contextContents does not emit any block markers", () => {
+  const mission = buildMission({
+    role: "worker",
+    task: "x",
+    contextFiles: ["a.txt"],
+    buildTest: "npm test",
+  });
+  assert.ok(!mission.includes("-----BEGIN"));
+  assert.ok(!mission.includes("-----END"));
+  assert.ok(!mission.includes("These files are inlined"));
+  assert.ok(mission.includes("CONTEXT (read before touching anything)"));
+});
+
+test("buildMission still works with empty contextContents", () => {
+  const mission = buildMission({
+    role: "worker",
+    task: "x",
+    contextFiles: ["a.txt"],
+    buildTest: "npm test",
+    contextContents: [],
+  });
+  assert.ok(!mission.includes("-----BEGIN"));
+  assert.ok(mission.includes("CONTEXT (read before touching anything)"));
 });
