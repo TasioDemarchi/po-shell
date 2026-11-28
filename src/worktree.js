@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { poShellHome, projectIdentity } from "./project.js";
 
 export const ISOLATIONS = ["none", "worktree"];
 
@@ -61,6 +62,70 @@ export function worktreeChanges(worktree, env = process.env) {
     stat: stat.out,
     patch: patch.out,
   };
+}
+
+/** Where the delegation leaves its worktrees: `~/.po-shell/worktrees/<project-id>`. */
+export function worktreesDir(cwd = process.cwd(), env = process.env) {
+  return path.join(poShellHome(env), "worktrees", projectIdentity(cwd, env).id);
+}
+
+/** List worktree entries inside the project's worktrees dir. */
+export function listWorktrees(cwd = process.cwd(), { env = process.env } = {}) {
+  const dir = worktreesDir(cwd, env);
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((e) => e.isDirectory() && e.name.startsWith("worktree-"))
+    .map((e) => {
+      const p = path.join(dir, e.name);
+      const head = git(p, ["rev-parse", "--abbrev-ref", "HEAD"], env);
+      const changes = worktreeChanges(p, env);
+      return {
+        path: p,
+        name: e.name,
+        branch: head.ok ? head.out : "",
+        files: changes.files,
+        dirty: changes.files.length > 0,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Remove worktrees selected by name list or all flag. */
+export function cleanWorktrees(
+  cwd = process.cwd(),
+  { names = [], all = false, force = false, deleteBranch = false, env = process.env } = {},
+) {
+  const entries = listWorktrees(cwd, { env });
+  const selected = all ? entries : entries.filter((e) => names.includes(e.name) || names.includes(e.path));
+  const refused = [];
+  const removed = [];
+
+  for (const entry of selected) {
+    if (entry.dirty && !force) {
+      refused.push({ name: entry.name, reason: "dirty" });
+      continue;
+    }
+    const result = removeWorktree(cwd, entry.path, { branch: deleteBranch ? entry.branch : "", env });
+    if (result.ok) {
+      removed.push(entry.name);
+    } else {
+      refused.push({ name: entry.name, reason: result.error || "remove failed" });
+    }
+  }
+
+  // Entries that don't match any known worktree are reported as unknown.
+  for (const name of names) {
+    if (!selected.some((e) => e.name === name) && !entries.some((e) => e.name === name)) {
+      refused.push({ name, reason: "unknown" });
+    }
+  }
+
+  return { removed, refused };
 }
 
 /**

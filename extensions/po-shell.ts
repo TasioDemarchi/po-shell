@@ -45,7 +45,7 @@ import { windowFrame, windowWidth } from "../src/window.js";
 import { askOptions, isFollowUp } from "../src/decisions.js";
 import { looksUnfilled } from "../src/scaffold.js";
 import { budgetCheck, roleBudgets, roleTools, validateMission } from "../src/subagent-roles.js";
-import { createWorktree, worktreeChanges } from "../src/worktree.js";
+import { createWorktree, worktreeChanges, worktreesDir } from "../src/worktree.js";
 import { fetchUsage } from "../src/nan-usage.js";
 import {
   activeTask,
@@ -77,7 +77,7 @@ import {
   updateTask,
 } from "../src/kernel.js";
 import { addDiscoveryBytes, bumpDiscovery } from "../src/discovery.js";
-import { poShellHome } from "../src/project.js";
+
 
 function text(value: string) {
   return { content: [{ type: "text" as const, text: value }], details: undefined };
@@ -1289,8 +1289,8 @@ export default function poShellExtension(pi: ExtensionAPI) {
         let childCwd = ctx.cwd;
         let worktree: any = null;
         if (isolation === "worktree") {
-          const worktreeBase = path.join(poShellHome(process.env), "worktrees", path.basename(poShellPath(ctx.cwd)));
-          worktree = createWorktree(ctx.cwd, { id: runSeed, dir: worktreeBase, env: process.env });
+          const worktreeDir = worktreesDir(ctx.cwd, process.env);
+          worktree = createWorktree(ctx.cwd, { id: runSeed, dir: worktreeDir, env: process.env });
           if (!worktree.ok) {
             return {
               ...text(`po_shell_delegate: no se pudo aislar la tarea en un worktree: ${worktree.error}`),

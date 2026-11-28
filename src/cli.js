@@ -8,6 +8,7 @@ import { costSummary, formatCredits } from "./costs.js";
 import { formatCommand, installMethod, installReport, renderInstallReport, uninstallPlan, updatePlan } from "./install.js";
 import { checkIntegrity, createBackup, fixIntegrity, listBackups, restoreBackup } from "./backup.js";
 import { directorySize, formatSize, listScratch, sweepScratch } from "./scratch.js";
+import { cleanWorktrees, listWorktrees } from "./worktree.js";
 import { activeDirectives, getContext, searchContext } from "./context.js";
 import { indexProject } from "./indexer.js";
 import { listProjectStates, poShellHome, projectInfo, pruneProjectStates } from "./project.js";
@@ -121,6 +122,8 @@ Uso:
   po-shell restore <backup-dir> --yes [--no-db] [--global] [--json]
   po-shell integrity [--fix] [--json]
   po-shell scratch [list|clean] [--force] [--json]
+  po-shell worktrees [list] [--json]
+  po-shell worktrees clean [<name>|--all] [--yes] [--force] [--delete-branch] [--json]
   po-shell index [--rebuild] [--json]
   po-shell map [--check] [--json]
   po-shell context search "<query>" [--kind spec|memory] [--type <tipo>] [--limit N] [--all-projects] [--json]
@@ -659,6 +662,88 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     } else {
       console.log(`Integridad FALLÓ · ${report.errors} errores · ${report.warnings} warnings`);
       process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (command === "worktrees") {
+    requireInit(cwd);
+    const sub = rest[0] ?? "list";
+
+    if (sub === "clean") {
+      const args = rest.slice(1);
+      const names = args.filter((a) => !a.startsWith("--"));
+      const flags = new Set(args.filter((a) => a.startsWith("--")));
+      const allFlag = flags.has("--all");
+      const yes = flags.has("--yes");
+      const force = flags.has("--force");
+      const deleteBranch = flags.has("--delete-branch");
+
+      // Validate known flags only
+      const knownFlags = new Set(["--yes", "--force", "--all", "--delete-branch", "--json"]);
+      for (const f of flags) {
+        if (!knownFlags.has(f)) {
+          fail('uso: po-shell worktrees clean [<name>|--all] [--yes] [--force] [--delete-branch] [--json]');
+        }
+      }
+
+      if (json) {
+        if (!yes) {
+          const entries = listWorktrees(cwd, { env: process.env });
+          const selected = allFlag
+            ? entries
+            : entries.filter((e) => names.includes(e.name) || names.includes(e.path));
+          return console.log(
+            JSON.stringify(
+              {
+                action: "clean",
+                selection: selected.map((e) => ({ name: e.name, path: e.path, branch: e.branch, dirty: e.dirty })),
+                dryRun: true,
+              },
+              null,
+              2,
+            ),
+          );
+        }
+        const result = cleanWorktrees(cwd, { names, all: allFlag, force, deleteBranch, env: process.env });
+        return console.log(JSON.stringify(result, null, 2));
+      }
+
+      if (!yes) {
+        const entries = listWorktrees(cwd, { env: process.env });
+        const selected = allFlag
+          ? entries
+          : entries.filter((e) => names.includes(e.name) || names.includes(e.path));
+        if (!selected.length) return console.log("(sin worktrees para limpiar)");
+        for (const e of selected) {
+          const tag = e.dirty ? " · sucio" : "";
+          console.log(`${e.name} · ${e.branch}${tag}`);
+        }
+        console.log("agregá --yes para borrar");
+        return;
+      }
+
+      const result = cleanWorktrees(cwd, { names, all: allFlag, force, deleteBranch, env: process.env });
+      console.log(`Removidos: ${result.removed.length}`);
+      for (const n of result.removed) console.log(`  ${n}`);
+      if (result.refused.length) {
+        console.log(`Rechazados: ${result.refused.length}`);
+        for (const r of result.refused) console.log(`  ${r.name} · ${r.reason}`);
+      }
+      return;
+    }
+
+    if (sub !== "list") {
+      fail("uso: po-shell worktrees [list|clean] ...");
+    }
+
+    // Default: list
+    if (json) return console.log(JSON.stringify(listWorktrees(cwd, { env: process.env }), null, 2));
+    const entries = listWorktrees(cwd, { env: process.env });
+    if (!entries.length) return console.log("(sin worktrees)");
+    for (const e of entries) {
+      const dirty = e.dirty ? ` · ${e.files.length} archivos` : "";
+      console.log(`${e.name} · ${e.branch}${dirty}`);
     }
     return;
   }

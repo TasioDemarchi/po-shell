@@ -803,8 +803,17 @@ git worktree remove --force ~/.po-shell/worktrees/<id>/worktree-<run>
 git branch -D po-shell/<run>
 ```
 
-Los worktrees se acumulan hasta que el humano los descarta; `po-shell scratch clean` no los toca
-porque no son scratch.
+Se listan y se descartan con la CLI; `po-shell scratch clean` no los toca porque no son scratch:
+
+```bash
+po-shell worktrees                 # name · rama · N archivos si está sucio
+po-shell worktrees clean --all     # muestra qué haría: sin --yes no borra
+po-shell worktrees clean --all --yes            # conserva la rama
+po-shell worktrees clean --all --yes --force    # también si tiene cambios sin commitear
+po-shell worktrees clean worktree-run-x --yes --delete-branch
+```
+
+La rama se conserva por defecto: limpiar libera el checkout, no los commits.
 
 Su contrato es el de `gentle-ai-verify`: prepara la copia con
 `tar --exclude=./.git -cf - . | tar -xf - -C "$s/work"`, corre con `env -i`, y devuelve veredicto por
