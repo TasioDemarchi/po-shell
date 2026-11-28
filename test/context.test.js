@@ -8,6 +8,8 @@ import { init, saveMemory } from "../src/kernel.js";
 
 process.env.PO_SHELL_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "po-shell-context-home-"));
 
+const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "po-shell-agent-"));
+
 function tempProject() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "po-shell-context-"));
   fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
@@ -31,6 +33,8 @@ function envFor(dir) {
   return {
     PO_SHELL_HOME: process.env.PO_SHELL_HOME,
     PO_SHELL_CONTEXT_DB: path.join(dir, "context.db"),
+    PO_SHELL_SEMANTIC: "off",
+    PI_CODING_AGENT_DIR: agentDir,
   };
 }
 

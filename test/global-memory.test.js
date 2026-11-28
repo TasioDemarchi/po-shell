@@ -10,10 +10,14 @@ function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "po-shell-agent-"));
+
 function envFor(home) {
   return {
     PO_SHELL_HOME: home,
     PO_SHELL_CONTEXT_DB: path.join(home, "context.db"),
+    PO_SHELL_SEMANTIC: "off",
+    PI_CODING_AGENT_DIR: agentDir,
   };
 }
 
