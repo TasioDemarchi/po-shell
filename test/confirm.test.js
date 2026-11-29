@@ -40,34 +40,21 @@ test("the destructive dialogue has a title in words, never the raw guard key", (
   assert.equal(guardLabel("findDelete"), "bulk delete with find");
 });
 
-test("the plan dialogue shows the whole task, plan included", () => {
+test("the plan dialogue shows a title and one short line, not the plan", () => {
   const task = {
     title: "Delegación real",
-    scope: "Escribir los worker missions",
-    outOfScope: "Cambiar el policy gate",
     plan: "1. U1 roles\n2. U2 superficies\n3. U3 perfil\n",
     planSummary: "5 unidades: roles, superficies, cap, perfil y docs.",
-    delegation: "delegate-writes",
-    risk: "high",
   };
   const title = planApprovalTitle(task);
-  assert.match(title, /^Approve plan · Delegación real\n/);
-  assert.ok(title.includes("scope: Escribir los worker missions"));
-  assert.ok(title.includes("fuera de scope: Cambiar el policy gate"));
-  assert.ok(title.includes("plan:\n1. U1 roles\n2. U2 superficies\n3. U3 perfil"));
-  assert.ok(title.includes("delegación: delegate-writes · riesgo: high"));
+  assert.match(title, /^Approve plan · Delegación real\n5 unidades/);
+  assert.ok(!title.includes("U2 superficies"));
 
-  // A long plan is cut with a note of what is left, never silently.
-  const big = { title: "X", plan: "largo ".repeat(600) };
-  const cut = planApprovalTitle(big);
-  assert.ok(cut.includes("(+"), "the cut is announced");
-  assert.match(cut, /\(\+\d+ caracteres\)/);
-  assert.ok(cut.length < 3000, "the dialog stays bounded");
+  const noSummary = planApprovalTitle({ title: "Sin resumen", plan: "1. Primer paso concreto\n2. Otro" });
+  assert.match(noSummary, /^Approve plan · Sin resumen\nPrimer paso concreto$/);
 
-  // Without a plan, the summary speaks; with nothing, the dialog says so.
-  assert.match(planApprovalTitle({ title: "Sin resumen", planSummary: "5 unidades" }), /\nresumen: 5 unidades/);
-  assert.match(planApprovalTitle({ title: "Vacía" }), /\n\(sin plan guardado\)/);
-  assert.equal(planApprovalTitle(undefined), "Approve plan · task\n(sin plan guardado)\ndelegación: inline · riesgo: high");
+  assert.equal(planApprovalTitle({ title: "Vacía" }), "Approve plan · Vacía");
+  assert.equal(planApprovalTitle(undefined), "Approve plan · task");
 });
 
 test("previews are single-line and bounded", () => {

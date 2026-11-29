@@ -47,16 +47,8 @@ export function destructiveTitle(verdict, input) {
 }
 
 const SUMMARY_LIMIT = 220;
-/** The dialog shows the plan itself; past this it is cut with a note, not hidden. */
-const PLAN_CEILING = 2400;
-const FIELD_LIMIT = 200;
 
-function oneFieldLine(text, limit = FIELD_LIMIT) {
-  const value = String(text ?? "").replace(/\s+/g, " ").trim();
-  return value.length > limit ? `${value.slice(0, limit)}…` : value;
-}
-
-function oneLine(text) {
+function firstLine(text) {
   const line = String(text ?? "")
     .split("\n")
     .map((value) => value.replace(/^\s*(?:[-*+]|\d+[.)])\s*/, "").trim())
@@ -65,30 +57,14 @@ function oneLine(text) {
 }
 
 /**
- * Title of the plan approval: the whole task, so the human approves with the
- * plan in front of them, not from a one-line summary they must trust. The
- * plan is cut at `PLAN_CEILING` with a note of the remainder; the agent still
- * walks the full plan in its reply.
+ * Title of the plan approval. The detailed plan belongs in the agent's reply;
+ * the dialog gets a title and one short line, so the human approves a decision
+ * instead of re-reading the plan.
  */
 export function planApprovalTitle(task) {
+  const summary = String(task?.planSummary ?? "").trim() || firstLine(task?.plan);
   const title = `Approve plan · ${task?.title ?? "task"}`;
-  const lines = [title];
-  if (task?.scope) lines.push(`scope: ${oneFieldLine(task.scope)}`);
-  if (task?.outOfScope) lines.push(`fuera de scope: ${oneFieldLine(task.outOfScope)}`);
-  const plan = String(task?.plan ?? "").trim();
-  if (plan) {
-    lines.push("plan:");
-    lines.push(
-      plan.length > PLAN_CEILING
-        ? `${plan.slice(0, PLAN_CEILING).trimEnd()}… (+${plan.length - PLAN_CEILING} caracteres)`
-        : plan,
-    );
-  } else {
-    const summary = String(task?.planSummary ?? "").trim();
-    lines.push(summary ? `resumen: ${oneFieldLine(summary, SUMMARY_LIMIT)}` : "(sin plan guardado)");
-  }
-  lines.push(`delegación: ${task?.delegation ?? "inline"} · riesgo: ${task?.risk ?? "high"}`);
-  return lines.join("\n");
+  return summary ? `${title}\n${summary}` : title;
 }
 
 /**
