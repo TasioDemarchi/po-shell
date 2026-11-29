@@ -798,6 +798,9 @@ test("prose is prose: docs/ and prompts/ are writable, every code path stays del
     );
   }
 
+  // skills/ is also a parent-surface.
+  assert.equal(checkPolicy(dir, "write", { path: "skills/po-shell-workflow/references/x.md", content: "x" }).block ?? false, false, "skills/ path allowed");
+
   for (const file of ["src/foo.js", "extensions/po-shell.ts"]) {
     const verdict = checkPolicy(dir, "write", { path: file, content: "x" });
     assert.equal(verdict.block, true, `${file} is still code`);
@@ -806,6 +809,7 @@ test("prose is prose: docs/ and prompts/ are writable, every code path stays del
     assert.ok(verdict.reason.includes(file), "the message names the file");
     assert.match(verdict.reason, /docs\//, "the message names docs/");
     assert.match(verdict.reason, /prompts\//, "the message names prompts/");
+    assert.match(verdict.reason, /skills\//, "the message names skills/");
   }
 });
 
