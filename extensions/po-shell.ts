@@ -724,7 +724,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
               next: "Plan rechazado por el humano.",
             });
             snapshotTask(cwd, blocked);
-            return { ...text("Plan rechazado. La tarea quedó bloqueada."), isError: true };
+            return { ...text(`Plan rechazado. La tarea quedó bloqueada.\n${taskSummary(blocked)}`), isError: true };
           }
           const updated = updateTask(cwd, task.id, {
             planApproved: true,
