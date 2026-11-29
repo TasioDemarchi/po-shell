@@ -38,8 +38,11 @@ tabla de riesgo, el checklist, la sección de memoria, o el gate de aprobación 
 
 ## Units
 
-- [ ] U1 — Los mensajes de variante (full / lean / bare) como archivos en `bench/prompts/`.
-- [ ] U2 — Correr 3 tareas × 3 variante × 2 repeticiones con un modelo numerado, anotando créditos,
+- [x] U1 — Los mensajes de variante (full / lean / bare) como archivos en `bench/prompts/`.
+- [x] U2 — El andamiaje (mensajes de variante + plantilla de resultados). Las corridas son del humano: elegir tarea, aprobar la high y ejecutarlas con el modelo elegido. (D11)
+- [ ] U2b — Correr 3 tareas × 3 variante × 2 repeticiones con un modelo numerado, anotando créditos,
+  turnos, tiempo y aceptación en `bench/RESULTS.md`. El modelo sin tasa (`qwen3.6`) reporta
+  `known: false`; elegir otro o pasar la tasa. (D11) 3 tareas × 3 variante × 2 repeticiones con un modelo numerado, anotando créditos,
   turnos, tiempo y aceptación en `bench/RESULTS.md`.
 - [ ] U3 — El veredicto: qué piezas se quedan, cuáles bajan a referencia, con números.
 
