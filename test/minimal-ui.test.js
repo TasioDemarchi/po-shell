@@ -20,6 +20,7 @@ import {
   ISOLATION_PROTECTS,
   isolationPrompt,
   lineCount,
+  memorySaveLines,
   modelLabel,
   oneLine,
   panelRowChildren,
@@ -305,6 +306,33 @@ test("formatResult keeps the memory key in the call row and the outcome in the f
     {},
   );
   assert.deepEqual(none, [{ tone: "muted", text: "none" }]);
+});
+
+test("memorySaveLines sums up a save in at most three lines", () => {
+  assert.deepEqual(memorySaveLines({}), "");
+  assert.equal(
+    memorySaveLines({ title: "lesson/frame", what: "keep the frame narrow" }),
+    "\nlesson/frame\nkeep the frame narrow",
+  );
+  // No title: the topic speaks, and what can stand alone.
+  assert.equal(memorySaveLines({ topic: "state/64", what: "resumen" }), "\nstate/64\nresumen");
+  assert.equal(memorySaveLines({ what: "one line" }), "\none line");
+  // Long fields become one line each, never more.
+  const long = memorySaveLines({ title: "x".repeat(200), what: "y".repeat(200) });
+  assert.equal(long.split("\n").length, 3);
+});
+
+test("formatFrame keeps a narrow width exact, so the frame never wraps", () => {
+  for (const width of [24, 40, 59]) {
+    const frame = formatFrame(
+      "bash",
+      { command: "npm run build:all the things" },
+      result("ok"),
+      { cwd, width },
+    );
+    assert.equal(textWidth(frame.top.text), width, `top at ${width}`);
+    assert.equal(textWidth(frame.bottom.text), width, `bottom at ${width}`);
+  }
 });
 
 test("formatResult gives every tool a useful bottom line", () => {
@@ -693,6 +721,18 @@ test("the expanded body is every result line, cut to the inner width", () => {
     ok.body.map((row) => row.text),
     Array.from({ length: 10 }, (_, index) => `  line ${index + 1}`),
   );
+
+  // A memory save is never expanded past three lines: the extension returns the
+  // summary (key, title, what) and that summary is the whole body.
+  const memory = frameOf(
+    "po_shell_memory",
+    { action: "save", what: "keep the frame narrow" },
+    result("Memoria guardada: lesson/frame\nkeep the frame narrow\nand one more line\nand a fourth"),
+    { expanded: true },
+  );
+  assert.equal(memory.body.length, 3, "the save sticks to three lines");
+  assert.equal(memory.overflow, 1);
+  assert.equal(memory.body[0].text, "  Memoria guardada: lesson/frame");
 
   // A failure shows the whole result too, head first, not only the tail.
   const failed = frameOf("bash", { command: "npm test" }, result(ten), { expanded: true, isError: true });

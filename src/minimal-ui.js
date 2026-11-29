@@ -113,6 +113,17 @@ export function editStats(edits) {
   return { added, removed };
 }
 
+/**
+ * The text of a memory save: the key plus up to two lines saying what landed
+ * (title or topic, then the what). Three lines total, the same ceiling as a
+ * collapsed body, so the summary is the whole expanded frame.
+ */
+export function memorySaveLines(params = {}) {
+  const head = oneLine(params.title ?? params.topic ?? "", 60);
+  const what = oneLine(params.what ?? "", 120);
+  return (head ? `\n${head}` : "") + (what ? `\n${what}` : "");
+}
+
 /** Text out of a tool result: content parts of type text, joined. */
 export function resultText(result) {
   const content = result?.content;
@@ -415,8 +426,6 @@ function delegationDetails(result) {
 export const FRAME_HINT = "ctrl+o";
 /** What the bottom rule says while a delegation has not settled yet. */
 export const DELEGATE_RUNNING = "running…";
-/** Below this the frame is a stamp: the extension clamps the terminal width here. */
-export const FRAME_MIN_WIDTH = 40;
 /** The collapsed body never grows past three lines: the rest is a count. */
 export const FRAME_BODY_LINES = 3;
 /** The expanded body's ceiling: past this a dump would freeze the TUI. */
@@ -550,9 +559,11 @@ function resultFrame(rows) {
  *
  * Collapsed, the verdict of a successful shell lives in its last lines, so it
  * shows the tail; a failure shows the head. An edit shows its first changed
- * lines with `-`/`+`; every other tool shows the first lines of its result.
- * Expanded, the body is the whole result — every hunk of an edit — up to
- * `FRAME_BODY_MAX`, because a cut body is the one thing `ctrl+o` is for.
+ * lines with `-`/`+`; a save of memory shows exactly what landed (the
+ * extension returns three lines). Expanded, the body is the whole result —
+ * every hunk of an edit — up to `FRAME_BODY_MAX`, because a cut body is the
+ * one thing `ctrl+o` is for. A save of memory keeps its three lines: the
+ * summary is the content, and nothing behind it is worth a scroll.
  */
 function bodySource(name, args, result, options) {
   if (!result || options.isPartial) return { lines: [], overflow: 0 };
@@ -581,6 +592,13 @@ function bodySource(name, args, result, options) {
     return { lines: body, overflow: Math.max(0, added + removed - body.length) };
   }
 
+  if (name === "po_shell_memory") {
+    // A save already says everything in three lines (the extension writes the
+    // summary); expanded shows exactly that and never more.
+    const body = lines.slice(0, FRAME_BODY_LINES);
+    return { lines: body, overflow: Math.max(0, lines.length - body.length) };
+  }
+
   if (expanded) {
     const body = lines.slice(0, FRAME_BODY_MAX);
     return { lines: body, overflow: Math.max(0, lines.length - body.length) };
@@ -599,8 +617,7 @@ function bodySource(name, args, result, options) {
  * `callMeta` are dim, `icon` takes the call tone, `subject` is text, and the
  * result meta keeps the tone `formatResult` gave it. `extra` rows
  * (`{ text, kind }`) go below the bottom rule, colored `error`. `width` is
- * honored exactly; the caller clamps it to the terminal and to
- * `FRAME_MIN_WIDTH`.
+ * honored exactly; the caller clamps it to the terminal.
  *
  * Collapsed is always two lines: `body` is empty and only `renderResult` draws
  * the bottom. Expanded keeps the same two rules and puts the prepared body

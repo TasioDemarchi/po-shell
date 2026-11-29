@@ -15,7 +15,6 @@ import {
   contextLabel,
   creditLabel,
   dirtyCount,
-  FRAME_MIN_WIDTH,
   footerLine,
   formatCall,
   formatFrame,
@@ -24,6 +23,7 @@ import {
   homePath,
   isolationPrompt,
   modelLabel,
+  memorySaveLines,
   oneLine,
   panelRows,
   shouldShowPanel,
@@ -377,10 +377,20 @@ export default function poShellExtension(pi: ExtensionAPI) {
 
   // One frame per tool, collapsed or expanded: the frame is ours in both modes,
   // and Pi's native view only comes back under `ui full`.
-  /** Frame width: the terminal, clamped so a frame never wraps or turns into a stamp. */
-  function frameWidth() {
-    const columns = Number(process.stdout.columns) || 0;
-    return Math.max(FRAME_MIN_WIDTH, Math.min(columns || 80, 140));
+
+  /**
+   * Frame lines drawn at the width Pi hands the component, not a width guessed
+   * from `process.stdout.columns` at call time: the transcript is narrower than
+   * the terminal, and a frame wider than its container wraps its own right
+   * edge. Pi re-renders on resize, so the frame re-fits itself.
+   */
+  function frameComponent(build: (width: number) => string[]) {
+    return {
+      render(width: number) {
+        return build(Math.min(Math.trunc(Number(width)) || 80, 140));
+      },
+      invalidate() {},
+    };
   }
 
   /** Segments carry a role, not a color: the theme decides the tone here. */
@@ -409,42 +419,46 @@ export default function poShellExtension(pi: ExtensionAPI) {
         // The top rule is drawn here in both modes: the call slot renders as soon
         // as the tool starts, so an expanded row still shows its header while the
         // command runs instead of appearing only when the result lands.
-        const frame = formatFrame(toolName, args ?? {}, null, {
-          cwd: context?.cwd,
-          width: frameWidth(),
-          expanded: Boolean(context?.expanded),
+        return frameComponent((width) => {
+          const frame = formatFrame(toolName, args ?? {}, null, {
+            cwd: context?.cwd,
+            width,
+            expanded: Boolean(context?.expanded),
+          });
+          return [paintLine(frame.top, theme, frame.tone)];
         });
-        return new Text(paintLine(frame.top, theme, frame.tone), 0, 0);
       },
       renderResult(result: any, options: any, theme: any, context: any) {
         if (!minimal) return base?.renderResult?.(result, options, theme, context) ?? new Container();
         const expanded = Boolean(options?.expanded ?? context?.expanded);
-        const frame = formatFrame(toolName, context?.args ?? {}, result, {
-          cwd: context?.cwd,
-          width: frameWidth(),
-          isPartial: options?.isPartial,
-          isError: context?.isError,
-          durationMs: context?.durationMs,
-          expanded,
-        });
-        if (!expanded) {
-          // The bottom rule closes the frame the call opened, and carries the
-          // result: two lines per call, never three.
-          const lines = [paintLine(frame.bottom, theme, frame.tone)];
-          for (const row of frame.extra ?? []) {
-            lines.push(theme.fg(row.kind === "error" ? "error" : "muted", row.text));
+        return frameComponent((width) => {
+          const frame = formatFrame(toolName, context?.args ?? {}, result, {
+            cwd: context?.cwd,
+            width,
+            isPartial: options?.isPartial,
+            isError: context?.isError,
+            durationMs: context?.durationMs,
+            expanded,
+          });
+          if (!expanded) {
+            // The bottom rule closes the frame the call opened, and carries the
+            // result: two lines per call, never three.
+            const lines = [paintLine(frame.bottom, theme, frame.tone)];
+            for (const row of frame.extra ?? []) {
+              lines.push(theme.fg(row.kind === "error" ? "error" : "muted", row.text));
+            }
+            return lines;
           }
-          return new Text(lines.join("\n"), 0, 0);
-        }
-        // Expanded is the same frame with the prepared body inside: no side
-        // bars, every line the result had up to the ceiling, and the count of
-        // what stayed out. The top rule already came from the call slot, so it
-        // is not repeated here.
-        const lines: string[] = [];
-        for (const row of frame.body ?? []) lines.push(theme.fg("toolOutput", row.text));
-        if (frame.overflow > 0) lines.push(theme.fg("dim", `  … +${frame.overflow} lines`));
-        lines.push(paintLine(frame.bottom, theme, frame.tone));
-        return new Text(lines.join("\n"), 0, 0);
+          // Expanded is the same frame with the prepared body inside: no side
+          // bars, every line the result had up to the ceiling, and the count of
+          // what stayed out. The top rule already came from the call slot, so it
+          // is not repeated here.
+          const lines: string[] = [];
+          for (const row of frame.body ?? []) lines.push(theme.fg("toolOutput", row.text));
+          if (frame.overflow > 0) lines.push(theme.fg("dim", `  … +${frame.overflow} lines`));
+          lines.push(paintLine(frame.bottom, theme, frame.tone));
+          return lines;
+        });
       },
     };
   });
@@ -876,7 +890,10 @@ export default function poShellExtension(pi: ExtensionAPI) {
             aliases: params.aliases ?? "",
             status: params.status ?? "",
           });
-          return text(`Memoria guardada: ${result.slug}`);
+          return text(
+            `Memoria guardada: ${result.slug}` +
+              memorySaveLines(params),
+          );
         }
         const result = await searchContext(ctx.cwd, params.query ?? "", {
           kinds: ["memory"],
