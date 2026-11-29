@@ -131,7 +131,6 @@ La task activa es la que se nombra, y el estado muestra las otras en curso.
 | Delegación: ¿opcional o siempre obligatoria? | Hoy el perfil sale del riesgo (`inline` en `low`). Pregunta: ¿`delegate-writes` obligatorio siempre? A favor: el padre deja de gastar contexto explorando (pasó hoy: 13 puntos). En contra: ceremonia y créditos en cambios triviales. Decidir con números de una semana de tasks (perfil, créditos, contexto), no con impresión. Ver si el contador de descubrimiento alcanza como aviso. |
 | Replanteo de delegación | Etapa 2 de la web, opcional: `web_search` con proveedor por env var. `web_fetch` ya está. Ver `docs/features/explorer-web.md`. |
 | Gate de memoria en `delivered` | Hoy el aviso de memoria es un nudge. Si no alcanza, `delivered` en `medium`/`high` exige una memoria o un `D#` posterior a `implementing`. Ver `docs/features/state-nudges.md`. |
-| Cierre de las tasks `high` | El gate de `delivered` exige que la última review del repo sea de esa task. Guardar la review en la task al congelar, y aceptar cualquier review de esa task al entregar. |
 | Servidor MCP | Exponer el kernel a Claude Code/Codex y otros clientes. |
 | Sandbox del SO | bubblewrap/seatbelt/contenedor + egress allowlist. |
 | Evals del arnés | Set más amplio que el bench de 3 tareas. |
@@ -146,7 +145,7 @@ La task activa es la que se nombra, y el estado muestra las otras en curso.
 
 | Item | Descripción | Por qué / cuándo retomar |
 |---|---|---|
-| Medición real ampliada | Repetir el bench y medir más tareas. | Con 3 pruebas hay base suficiente. Retomar si cambia una pieza grande. |
+| Bench de ceremonia | Medir el costo de las instrucciones del orquestador con variantes full/lean/bare (`bench/prompts/`). | D12: 18 corridas es mucha ceremonia para lo que puede devolver; retomar cuando una semana de uso dé la señal sin experimento. `docs/features/bench-ceremonia.md`. || Medición real ampliada | Repetir el bench y medir más tareas. | Con 3 pruebas hay base suficiente. Retomar si cambia una pieza grande. |
 | Portes de subagentes de gentle-shell | Cap de reporte, presupuesto de silencio renovable, tool de estado del hijo. | La matriz de roles, la misión y el worktree ya están; esto es lo que queda del análisis en `docs/subagentes.md`. |
 
 ### Descartado

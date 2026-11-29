@@ -1,6 +1,6 @@
 ---
 type: feature
-status: idea
+status: paused
 ---
 
 # Feature: medir el costo de la regla (bench de ceremonia)
@@ -40,7 +40,8 @@ tabla de riesgo, el checklist, la sección de memoria, o el gate de aprobación 
 
 - [x] U1 — Los mensajes de variante (full / lean / bare) como archivos en `bench/prompts/`.
 - [x] U2 — El andamiaje (mensajes de variante + plantilla de resultados). Las corridas son del humano: elegir tarea, aprobar la high y ejecutarlas con el modelo elegido. (D11)
-- [ ] U2b — Correr 3 tareas × 3 variante × 2 repeticiones con un modelo numerado, anotando créditos,
+- [x] U2b — Pausado (D12): no se corren las corridas; la medición queda para cuando haya señal real.
+- [x] U2c — Cierre del experimento (D12) tareas × 3 variante × 2 repeticiones con un modelo numerado, anotando créditos,
   turnos, tiempo y aceptación en `bench/RESULTS.md`. El modelo sin tasa (`qwen3.6`) reporta
   `known: false`; elegir otro o pasar la tasa. (D11) 3 tareas × 3 variante × 2 repeticiones con un modelo numerado, anotando créditos,
   turnos, tiempo y aceptación en `bench/RESULTS.md`.
@@ -55,3 +56,7 @@ tabla de riesgo, el checklist, la sección de memoria, o el gate de aprobación 
 
 - D11 — El bench de ceremonia compara variantes de mensaje (full/lean/bare) sobre el mismo fixture;
   los créditos salen de `creditsFor` y requieren modelo con tasa conocida.
+- D12 — El bench queda pausado, no eliminado: correr 18 sesiones es más ceremonia que el valor que
+  puede devolver hoy. El andamiaje queda en `bench/prompts/` para retomar cuando haya una semana de
+  uso real que dé la señal sin experimento.
+- D12 — Dejar el bench de ceremonia pausado (no eliminado): las variantes full/lean/bare quedan en bench/prompts/ para cuando haya señal real, y se baja el ítem de PROJECT.md § Pendiente a § Pausado. La medición del costo de la ceremonia no se sigue por ahora.
