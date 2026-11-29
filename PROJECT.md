@@ -92,13 +92,11 @@ se muda a `docs/features/` o a memoria, nunca a otro archivo de estado.
 
 - **Fase:** v0.19 — el marco de las tools y el estado que avisa. El arnés es usable de punta a punta:
   tareas, memoria, checks, review congelado, backup y subagentes con `memory_search` y `web_fetch`.
-- **Próximo paso:** pushear `main` (7 commits, ver *Estado del árbol*) y desbloquear las tasks `high`
-  con la mejora del gate de `delivered` (ver § Pendiente). Después, si hace falta, la etapa 2 de la
-  web: `web_search` con proveedor por env var.
-- **Estado del árbol:** la rama ya se mergeó a `main` (fast-forward, sin merge commit) y `main` es lo
-  que corre el `po-shell` del `PATH` por el symlink del worktree. Queda **sin pushear**: los commits
-  posteriores a `origin/main`. El trabajo se hace en `/home/tachii/dev/po-shell-delegation` y
-  `main` está checkouteado en `/home/tachii/dev/po-shell`.
+- **Próximo paso:** pushear `main` (29 commits, ver *Estado del árbol*). Después, si hace falta, la
+  etapa 2 de la web: `web_search` con proveedor por env var.
+- **Estado del árbol:** `main` está checkouteado en `/home/tachi/dev/po-shell`, que es lo que corre el
+  `po-shell` del `PATH`. Queda **sin pushear**: los commits posteriores a `origin/main` (30 al cierre,
+  incluido este commit). No hay worktree de delegación activo.
 - **Semántica de `delivered`:** una task entregada es una task **commiteada y lista para merge**, no
   mergeada. El merge, el push y el deploy siguen siendo del humano.
 - **Documentos:** son del orquestador. `PROJECT.md`, `AGENTS.md`, `README.md` y `docs/features/`
@@ -106,8 +104,7 @@ se muda a `docs/features/` o a memoria, nunca a otro archivo de estado.
   hijo nunca escribe `.md`.
 - **Riesgos abiertos:** el aislamiento por worktree todavía no se ejercitó en una sesión real; el
   índice se actualiza por búsqueda, no por escritura, así que un doc recién creado no aparece hasta
-  la primera consulta; siete tasks `high` no se pueden cerrar porque el gate de `delivered` exige que
-  la **última review del repo** sea de esa task, y hace días que la última es de otra.
+  la primera consulta.
 
 ### Hecho
 
@@ -117,7 +114,8 @@ propio, identidad de proyecto por root, guard de contexto, estética minimalista
 footer, panel, `/usage` y `/plan`) y delegación con contrato: matriz de roles en runtime, misión
 estructurada, reporte parcial, reviewer que ejecuta, worktree opt-in, memoria read-only (`memory_search`)
 y `web_fetch` acotado (solo destinos públicos, redirects re-validados, topes y presupuesto de egress).
-La task activa es la que se nombra, y el estado muestra las otras en curso.
+La task activa es la que se nombra, el estado muestra las otras en curso, y el riesgo de una task solo
+sube: llegar a `high` a mitad de task re-arma la aprobación (`docs/features/risk-escalation.md`).
 
 ### Pendiente
 
