@@ -973,7 +973,19 @@ Sugerencia basada en la comparativa de NaN:
 | `worker` | GLM 5.3 Flash | Perfecto en código y el más barato |
 | `reviewer` | DeepSeek V4 Flash | Mejor agente/revisión sin ayudas |
 
-No hace falta un modelo frontera para estas tareas.
+No hace falta un modelo frontera para estas tareas, pero sí la regla de nivel: **el reviewer nunca
+es más débil que el modelo que escribió el cambio**. Con el worker en `qwen3.6`, el reviewer pasa a
+`deepseek-v4-flash`.
+
+### Admisión del reviewer (el gate del jefe §2478)
+
+El `reviewer` no se lanza porque el orquestador quiera: `po_shell_delegate` **rechaza** una delegación
+`reviewer` a menos que la misión declare el riesgo con la gramática del jefe — una línea que arranque
+con `Risk: item N` (N 1–6, razón opcional entre paréntesis) al inicio de línea o de oración, sin valer
+después de `;` o `,` — **o** que la task activa tenga feature doc. El rechazo manda a correr los
+checks inline, dice que no se reintente el launch, y prohíbe crear la línea solo para obtener la
+admisión. El veredicto por ítem del DONE WHEN (`met / unmet / unverified`) y un hallazgo cuesta **un
+lote de corrección + recheck solo de los bloqueos**, nunca un barrido nuevo.
 
 ## Aislamiento de subagentes
 

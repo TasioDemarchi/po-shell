@@ -130,7 +130,7 @@ const NEEDS = {
  * launches, so a child can never start without knowing what finished looks like,
  * which command proves it, or where it may write.
  */
-export function validateMission({ role, task, done, buildTest, surfaces, contextFiles, readOutside } = {}) {
+export function validateMission({ role, task, done, buildTest, surfaces, contextFiles, readOutside, hasFeatureDoc = false } = {}) {
   const errors = [];
   let rules;
   try {
@@ -155,6 +155,17 @@ export function validateMission({ role, task, done, buildTest, surfaces, context
     errors.push(`only an explorer reads outside the repo; ${role} keeps reads inside the project and its scratch`);
   }
 
+  // Reviewer admission gate: needs a named risk item in the task or a feature doc.
+  if (
+    String(role).trim().toLowerCase() === "reviewer" &&
+    !(hasFeatureDoc || contextFiles?.some((f) => /\/features\//i.test(String(f ?? "")))) &&
+    !riskItemDeclared(task)
+  ) {
+    errors.push(
+      `reviewer requires a named risk: a line starting with "Risk: item N" (1-6) in the mission task, or the active task's feature doc. Run the change's focused test and suite inline instead; do not retry the launch and never add a Risk line only to get the reviewer admitted.`,
+    );
+  }
+
   return { ok: errors.length === 0, errors, rules };
 }
 
@@ -176,6 +187,33 @@ export function budgetCheck(role, { requested = 0, files = 0, done = 0 } = {}) {
     ceiling: rules.maxTurns,
     message: `max_turns=${requested} is below the mission floor (${floor} for ${files} context files and ${done} DONE WHEN items). Raise max_turns to at least ${floor} or cut the mission.`,
   };
+}
+
+/**
+ * Check whether a task declares a named risk item in the boss's grammar (#2478).
+ *
+ * Matches a line (or a sentence within a line) that starts with:
+ *   Risk: item N       or   Risk: item N (reason)
+ * where N is 1‑6.  `- ` list prefix is allowed.  The match must stop at line end
+ * or at sentence boundary (` . ` / ` ! ` / ` ? `) — a semicolon or comma breaks
+ * the sentence, so "hizo x; Risk: item 2" never matches.  A period at end of
+ * line also counts as a valid terminator.
+ */
+const RISK_RE = /^\s*(-\s*)?Risk: item ([1-6])(\s*\([^)]*\))?\s*($|[.!?](\s|$))/;
+
+export function riskItemDeclared(task) {
+  const lines = String(task ?? "").split(/[\r\n]+/);
+  for (const line of lines) {
+    if (RISK_RE.test(line)) return true;
+    // Check sentence boundaries: . ! ? followed by whitespace create new sentences.
+    // Semicolons and commas DO NOT create sentence boundaries — they cut the
+    // line short, so "hizo x; Risk: item 2" never matches.
+    const sentences = line.split(/[.!?]\s+/);
+    for (const sentence of sentences) {
+      if (RISK_RE.test(sentence)) return true;
+    }
+  }
+  return false;
 }
 
 /** True when `target` (absolute) sits under one of the granted prefixes (absolute). */

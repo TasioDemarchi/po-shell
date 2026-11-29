@@ -1296,6 +1296,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
       const buildTest = String(params.build_test ?? "").trim();
       // Contract first, then budget, then context: the child only needs content
       // if the delegation is valid.
+      const t = activeTask(ctx.cwd);
       const contract = validateMission({
         role: params.role,
         task: params.task,
@@ -1304,6 +1305,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
         surfaces,
         contextFiles,
         readOutside: params.read_outside,
+        hasFeatureDoc: Boolean(t?.featureDoc),
       });
       if (!contract.ok) {
         return {

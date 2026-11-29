@@ -28,6 +28,23 @@ The kernel refuses an incomplete one (`validateMission`):
 | `read_outside` | explorer only | prefixes it may read outside the repo |
 
 `buildMission` assembles them into MISSION / CONTEXT / EDIT SURFACES / DONE WHEN / OUT OF SCOPE. The
+kernel refuses an incomplete one and prints every problem at once.
+
+## Reviewer admission (the boss's gate, gentle-shell#2478)
+
+The `reviewer` is not launched on a hunch: `po_shell_delegate` **rejects** a reviewer delegation
+unless the mission declares the risk with the boss's grammar — a line that starts with
+`Risk: item N` (N 1-6, optional reason in parentheses) at the start of a line **or** a sentence,
+not counting after `;` or `,` — **or** the active task has a feature doc. The rejection says to run
+the change's focused test and suite inline instead, not to retry the launch, and never to add a
+Risk line only to get the reviewer admitted.
+
+The verdict is **per DONE WHEN item** (`met / unmet / unverified`) with probes derived from the
+request, and a finding costs **one correction batch + one recheck of the blockers only**: never a
+new full sweep. The reviewer is never weaker than the model that wrote the change (here:
+`deepseek-v4-flash` reviewing what `qwen3.6` writes).
+
+`buildMission` assembles them into MISSION / CONTEXT / EDIT SURFACES / DONE WHEN / OUT OF SCOPE. The
 child has no `AGENTS.md` (`--no-context-files`) and no history: if the mission does not say it, the
 child guesses.
 

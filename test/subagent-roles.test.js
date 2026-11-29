@@ -6,6 +6,7 @@ import {
   budgetCheck,
   isSubagentRole,
   missionFloor,
+  riskItemDeclared,
   roleAllows,
   roleBudgets,
   roleRules,
@@ -92,13 +93,32 @@ test("a worker mission needs done, build_test and surfaces", () => {
 test("every role declares what finished looks like", () => {
   assert.match(validateMission({ role: "explorer", task: "Map the upload flow" }).errors[0], /an explorer needs `done`/);
   assert.equal(validateMission({ role: "explorer", task: "Map the upload flow", done: ["path:line evidence"] }).ok, true);
-  assert.match(
-    validateMission({ role: "reviewer", task: "Verify the frame change", done: ["verdict per item"] }).errors[0],
-    /needs `build_test`/,
-  );
+  // reviewer without build_test: first error is build_test, not the risk gate
+  const firstReviewer = validateMission({
+    role: "reviewer",
+    task: "Verify the frame change",
+    done: ["verdict per item"],
+  });
+  assert.ok(firstReviewer.errors.some((e) => e.includes("needs `build_test`")), "reviewer needs build_test");
+  // reviewer without Risk line, no hasFeatureDoc, but with build_test: must error on risk
+  const noRiskReviewer = validateMission({
+    role: "reviewer",
+    task: "Verify the frame change",
+    done: ["verdict per item"],
+    buildTest: "npm test",
+  });
+  assert.ok(noRiskReviewer.ok === false, "reviewer without risk or feature doc should fail");
+  assert.ok(noRiskReviewer.errors.some((e) => e.includes("requires a named risk")), "reviewer without risk fails");
+  // reviewer with a named risk line: ok
   assert.equal(
-    validateMission({ role: "reviewer", task: "Verify the frame change", done: ["verdict per item"], buildTest: "npm test" }).ok,
+    validateMission({
+      role: "reviewer",
+      task: "Verify the frame change\nRisk: item 2 (cambia la superficie del marco)",
+      done: ["verdict per item"],
+      buildTest: "npm test",
+    }).ok,
     true,
+    "reviewer with named risk item passes",
   );
 });
 
@@ -165,4 +185,152 @@ test("budgetCheck: requested >= floor → ok", () => {
   assert.equal(okFloor.ok, true);
   const okOver = budgetCheck("worker", { requested: 100, files: 2, done: 1 });
   assert.equal(okOver.ok, true);
+});
+
+/* -------------------------- riskItemDeclared -------------------------- */
+
+test("riskItemDeclared: bare Risk: item N at line start", () => {
+  assert.equal(riskItemDeclared("Risk: item 1"), true);
+  assert.equal(riskItemDeclared("Risk: item 2"), true);
+  assert.equal(riskItemDeclared("Risk: item 3"), true);
+  assert.equal(riskItemDeclared("Risk: item 4"), true);
+  assert.equal(riskItemDeclared("Risk: item 5"), true);
+  assert.equal(riskItemDeclared("Risk: item 6"), true);
+  assert.equal(riskItemDeclared("Risk: item 7"), false);
+  assert.equal(riskItemDeclared("Risk: item 0"), false);
+  assert.equal(riskItemDeclared("Risk: item none"), false);
+});
+
+test("riskItemDeclared: list prefix - Risk: item N", () => {
+  assert.equal(riskItemDeclared("- Risk: item 2"), true);
+  assert.equal(riskItemDeclared("  - Risk: item 3"), true);
+  assert.equal(riskItemDeclared("-  Risk: item 1"), true);
+});
+
+test("riskItemDeclared: with reason in parentheses", () => {
+  assert.equal(riskItemDeclared("Risk: item 2 (cambia el contrato)"), true);
+  assert.equal(riskItemDeclared("- Risk: item 1 (motivo)"), true);
+  // the declaration ends at the first close-paren; "(b)" is not a new sentence
+  assert.equal(riskItemDeclared("Risk: item 3 (a) (b)"), false);
+});
+
+test("riskItemDeclared: Risk: item N after sentence boundary . ! ?", () => {
+  assert.equal(riskItemDeclared("hizo x . Risk: item 3"), true);
+  assert.equal(riskItemDeclared("hizo x . Risk: item 4 (razón)"), true);
+  assert.equal(riskItemDeclared("hizo x ! Risk: item 1"), true);
+  assert.equal(riskItemDeclared("hizo x ? Risk: item 2 (motivo)"), true);
+});
+
+test("riskItemDeclared: semicolon or comma breaks the sentence", () => {
+  assert.equal(riskItemDeclared("hizo x; Risk: item 2"), false);
+  assert.equal(riskItemDeclared("hizo x, luego dijo Risk: item 2"), false);
+});
+
+test("riskItemDeclared: case-sensitive", () => {
+  assert.equal(riskItemDeclared("risk: item 2"), false);
+  assert.equal(riskItemDeclared("RISK: item 2"), false);
+  assert.equal(riskItemDeclared("Risk: item 2"), true);
+});
+
+test("riskItemDeclared: declaration at end of line with period", () => {
+  assert.equal(riskItemDeclared("Verificar el marco. Risk: item 2 (motivo)."), true);
+  assert.equal(riskItemDeclared("- Risk: item 2 (cambia el contrato)."), true);
+  assert.equal(riskItemDeclared("Risk: item 2."), true);
+});
+
+test("riskItemDeclared: empty task returns false", () => {
+  assert.equal(riskItemDeclared(""), false);
+  assert.equal(riskItemDeclared(null), false);
+  assert.equal(riskItemDeclared(undefined), false);
+});
+
+/* -------------------------- validateMission: reviewer gate -------------------------- */
+
+test("validateMission: reviewer with Risk: item N line → ok", () => {
+  const result = validateMission({
+    role: "reviewer",
+    task: "- Risk: item 2 (cambia el contrato)\nVerify the frame change",
+    done: ["verdict per item"],
+    buildTest: "npm test",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.errors.length, 0);
+});
+
+test("validateMission: reviewer with Risk: item N at sentence start → ok", () => {
+  const result = validateMission({
+    role: "reviewer",
+    task: "Verify the frame. Risk: item 3",
+    done: ["verdict per item"],
+    buildTest: "npm test",
+  });
+  assert.equal(result.ok, true);
+});
+
+test("validateMission: reviewer without Risk: item N and no feature doc → error", () => {
+  const result = validateMission({
+    role: "reviewer",
+    task: "Verify the frame change",
+    done: ["verdict per item"],
+    buildTest: "npm test",
+    contextFiles: [],
+    hasFeatureDoc: false,
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => e.includes("reviewer requires a named risk")));
+  assert.ok(result.errors.some((e) => e.includes("Risk: item N")));
+  assert.ok(result.errors.some((e) => e.includes("Run the change's focused test")));
+});
+
+test("validateMission: reviewer without Risk: item N but hasFeatureDoc → ok", () => {
+  const result = validateMission({
+    role: "reviewer",
+    task: "Verify the frame change",
+    done: ["verdict per item"],
+    buildTest: "npm test",
+    hasFeatureDoc: true,
+  });
+  assert.equal(result.ok, true);
+});
+
+test("validateMission: reviewer with feature doc in contextFiles → ok", () => {
+  const result = validateMission({
+    role: "reviewer",
+    task: "Verify the frame change",
+    done: ["verdict per item"],
+    buildTest: "npm test",
+    contextFiles: ["docs/features/auth.md"],
+  });
+  assert.equal(result.ok, true);
+});
+
+test("validateMission: reviewer with Risk: item 7 (out of range) → error", () => {
+  const result = validateMission({
+    role: "reviewer",
+    task: "Risk: item 7\nVerify the change",
+    done: ["verdict per item"],
+    buildTest: "npm test",
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => e.includes("reviewer requires a named risk")));
+});
+
+test("validateMission: worker without Risk: item N → still ok", () => {
+  const result = validateMission({
+    role: "worker",
+    task: "Give the rows a two-line frame",
+    done: ["the frame closes at the same width"],
+    buildTest: "npm test",
+    surfaces: ["src/a.js"],
+  });
+  assert.equal(result.ok, true);
+});
+
+test("validateMission: explorer without Risk: item N → still ok", () => {
+  const result = validateMission({
+    role: "explorer",
+    task: "Map the upload flow",
+    done: ["path:line evidence"],
+  });
+  assert.equal(result.ok, true);
 });
