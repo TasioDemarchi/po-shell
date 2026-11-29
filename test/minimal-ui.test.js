@@ -715,10 +715,12 @@ test("formatFrame keeps the width exact in both modes", () => {
 test("the expanded body is every result line, cut to the inner width", () => {
   const ten = Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n");
   const ok = frameOf("bash", { command: "npm test" }, result(ten), { expanded: true });
-  assert.equal(ok.body.length, 10, "expanded does not stop at three lines");
+  // The full action rides first, then the result: everything the call was.
+  assert.equal(ok.body.length, 11, "expanded does not stop at three lines");
   assert.equal(ok.overflow, 0);
+  assert.equal(ok.body[0].text, "  $ shell · npm test");
   assert.deepEqual(
-    ok.body.map((row) => row.text),
+    ok.body.slice(1).map((row) => row.text),
     Array.from({ length: 10 }, (_, index) => `  line ${index + 1}`),
   );
 
@@ -749,31 +751,63 @@ test("the expanded body is every result line, cut to the inner width", () => {
 
   // A failure shows the whole result too, head first, not only the tail.
   const failed = frameOf("bash", { command: "npm test" }, result(ten), { expanded: true, isError: true });
-  assert.equal(failed.body.length, 10);
-  assert.equal(failed.body[0].text, "  line 1");
+  assert.equal(failed.body.length, 11);
+  assert.equal(failed.body[1].text, "  line 1");
   assert.equal(failed.overflow, 0);
 
   const short = frameOf("read", { path: "a.js" }, result("one\ntwo"), { expanded: true });
-  assert.equal(short.body.length, 2);
+  assert.deepEqual(
+    short.body.map((row) => row.text),
+    ["  : read · a.js", "  one", "  two"],
+  );
   assert.equal(short.overflow, 0);
 
   const wide = frameOf("bash", { command: "x" }, result(`before\n${"y".repeat(400)}\nafter`), {
     expanded: true,
   });
-  assert.equal(wide.body.length, 3);
+  assert.equal(wide.body.length, 4, "the call row rides on top of the result");
   for (const row of wide.body) {
     assert.ok(textWidth(row.text) <= 54, `body row ${textWidth(row.text)} cells is too wide`);
     assert.ok(row.text.startsWith("  "));
   }
-  assert.ok(wide.body[1].text.endsWith("…"), "a line wider than the frame is cut, not wrapped");
+  assert.ok(wide.body[2].text.endsWith("…"), "a line wider than the frame is cut, not wrapped");
+});
+
+test("the expanded frame shows the whole action line, wrapped and never cut", () => {
+  const long = "npm run build:all con un comando lo bastante largo para no caber";
+  const frame = frameOf("bash", { command: long }, result("ok"), { expanded: true });
+  const callLines = frame.body
+    .filter((row) => !row.text.startsWith("  ok"))
+    .map((row) => row.text);
+  // Rebuilt from the parts: every character, wrapped over lines, no ellipsis.
+  assert.equal(callLines.map((t) => t.trim()).join(" "), `$ shell · ${long}`);
+  assert.ok(!callLines.some((t) => t.includes("\u2026")), "the action is never cut");
+  for (const row of callLines) {
+    assert.ok(textWidth(row) <= 54, `call row ${textWidth(row)} cells is too wide`);
+  }
+
+  // Collapsed keeps its cut row and an empty body.
+  const collapsed = frameOf("bash", { command: long }, result("ok"));
+  assert.deepEqual(collapsed.body, []);
+
+  // A save of memory already reads itself in the body: its row repeats nothing.
+  const save = frameOf(
+    "po_shell_memory",
+    { action: "save", title: "lesson/once" },
+    result("Memoria guardada: lesson-once"),
+    { expanded: true },
+  );
+  assert.equal(save.body.length, 2, "key and title; the save row repeats nothing");
+  assert.ok(!save.body.some((row) => row.text.includes("save ·")));
 });
 
 test("the expanded body stops at FRAME_BODY_MAX and counts the rest as +N lines", () => {
   const many = Array.from({ length: FRAME_BODY_MAX + 50 }, (_, index) => `l${index + 1}`).join("\n");
   const capped = frameOf("bash", { command: "cat big.log" }, result(many), { expanded: true });
-  assert.equal(capped.body.length, FRAME_BODY_MAX);
+  assert.equal(capped.body.length, FRAME_BODY_MAX + 1, "the call row rides on top of the body");
   assert.equal(capped.overflow, 50, "the rest is what the renderer shows as … +50 lines");
-  assert.equal(capped.body[0].text, "  l1");
+  assert.equal(capped.body[0].text, "  $ shell · cat big.log");
+  assert.equal(capped.body[1].text, "  l1");
   assert.equal(capped.body.at(-1).text, `  l${FRAME_BODY_MAX}`);
 });
 
@@ -792,15 +826,25 @@ test("the expanded edit body walks every hunk, not the first six source lines", 
   );
   assert.deepEqual(
     frame.body.map((row) => row.text),
-    ["  - one", "  - two", "  + one", "  + two", "  + three", "  - four", "  + five"],
+    [
+      "  ~ edit · src/a.js  +4 −3",
+      "  - one",
+      "  - two",
+      "  + one",
+      "  + two",
+      "  + three",
+      "  - four",
+      "  + five",
+    ],
   );
   assert.equal(frame.meta, "applied");
   assert.ok(frame.bottom.text.includes("applied"));
   assert.ok(frame.top.text.includes("+4 −3"), "the totals stay in the top meta");
   assert.ok(!frame.bottom.text.includes("+4 −3"), "the bottom does not repeat the totals");
-  assert.equal(frame.overflow, 0, "7 lines and nothing left out");
-  assert.ok(frame.body[0].text.startsWith("  - "));
-  assert.ok(frame.body[2].text.startsWith("  + "));
+  assert.equal(frame.overflow, 0, "7 body lines after the call row and nothing left out");
+  assert.ok(frame.body[0].text.startsWith("  ~ edit · src/a.js"));
+  assert.ok(frame.body[1].text.startsWith("  - "));
+  assert.ok(frame.body[3].text.startsWith("  + "));
 
   // Four hunks: the collapsed scrape would stop at six lines; expanded shows them all.
   const hunks = Array.from({ length: 4 }, (_, index) => ({
@@ -810,9 +854,9 @@ test("the expanded edit body walks every hunk, not the first six source lines", 
   const whole = frameOf("edit", { path: "src/a.js", edits: hunks }, result("Applied 4 edit block(s)."), {
     expanded: true,
   });
-  assert.equal(whole.body.length, 8, "two lines per hunk, all four hunks");
+  assert.equal(whole.body.length, 9, "two lines per hunk, all four hunks, plus the call row");
   assert.deepEqual(
-    whole.body.map((row) => row.text),
+    whole.body.slice(1).map((row) => row.text),
     hunks.flatMap((hunk) => [`  - ${hunk.oldText}`, `  + ${hunk.newText}`]),
   );
   assert.equal(whole.overflow, 0);

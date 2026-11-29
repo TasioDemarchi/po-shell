@@ -177,10 +177,12 @@ function range(args) {
 export function formatCall(name, args = {}, options = {}) {
   const style = toolStyle(name);
   const cwd = options.cwd;
+  // `full` asks for the whole action: the expanded frame shows the uncut row.
+  const cap = (n) => (options.full ? Infinity : n);
 
   switch (name) {
     case "bash":
-      return { ...style, text: oneLine(args.command, MAX_TEXT) || "(command)", meta: "" };
+      return { ...style, text: oneLine(args.command, cap(MAX_TEXT)) || "(command)", meta: "" };
     case "edit": {
       const { added, removed } = editStats(args.edits);
       return {
@@ -200,48 +202,48 @@ export function formatCall(name, args = {}, options = {}) {
     case "grep":
       return {
         ...style,
-        text: oneLine(args.pattern, 40),
+        text: oneLine(args.pattern, cap(40)),
         meta: args.path ? shortPath(args.path, cwd) : "",
       };
     case "find":
       return {
         ...style,
-        text: oneLine(args.pattern, 40),
+        text: oneLine(args.pattern, cap(40)),
         meta: args.path ? shortPath(args.path, cwd) : "",
       };
     case "ls":
       return { ...style, text: shortPath(args.path || ".", cwd), meta: "" };
     case "web_fetch":
-      return { ...style, text: urlLabel(args.url || args.query, MAX_TEXT), meta: "" };
+      return { ...style, text: urlLabel(args.url || args.query, cap(MAX_TEXT)), meta: "" };
     case "web_search":
-      return { ...style, text: oneLine(args.query || args.url, MAX_TEXT), meta: "" };
+      return { ...style, text: oneLine(args.query || args.url, cap(MAX_TEXT)), meta: "" };
     case "po_shell_task": {
-      const action = oneLine(args.action, 12);
-      const subject = oneLine(args.title || args.id || "", 46);
+      const action = oneLine(args.action, cap(12));
+      const subject = oneLine(args.title || args.id || "", cap(46));
       return { ...style, text: subject ? `${action} · ${subject}` : action, meta: "" };
     }
     case "po_shell_memory": {
-      const action = oneLine(args.action, 10);
-      const subject = oneLine(args.query || args.title || args.topic || "", 44);
+      const action = oneLine(args.action, cap(10));
+      const subject = oneLine(args.query || args.title || args.topic || "", cap(44));
       return { ...style, text: subject ? `${action} · ${subject}` : action, meta: "" };
     }
     case "po_shell_review":
-      return { ...style, text: oneLine(args.action || "", 12), meta: "" };
+      return { ...style, text: oneLine(args.action || "", cap(12)), meta: "" };
     case "po_shell_ask":
-      return { ...style, text: oneLine(args.question, MAX_TEXT), meta: "" };
+      return { ...style, text: oneLine(args.question, cap(MAX_TEXT)), meta: "" };
     case "po_shell_delegate": {
-      const role = oneLine(args.role || "worker", 12);
-      return { ...style, text: role, meta: oneLine(args.task, 40) };
+      const role = oneLine(args.role || "worker", cap(12));
+      return { ...style, text: role, meta: oneLine(args.task, cap(40)) };
     }
     case "po_shell_check":
     case "po_shell_status":
       return { ...style, text: "", meta: "" };
     case "context_search":
-      return { ...style, text: oneLine(args.query, MAX_TEXT), meta: "" };
+      return { ...style, text: oneLine(args.query, cap(MAX_TEXT)), meta: "" };
     case "context_get":
-      return { ...style, text: oneLine(args.id, MAX_TEXT), meta: "" };
+      return { ...style, text: oneLine(args.id, cap(MAX_TEXT)), meta: "" };
     default:
-      return { ...style, text: oneLine(name, MAX_TEXT), meta: "" };
+      return { ...style, text: oneLine(name, cap(MAX_TEXT)), meta: "" };
   }
 }
 
@@ -482,6 +484,44 @@ function fitRowSegments(call, budget) {
   return rowSegments({ ...call, meta }, subject);
 }
 
+/** The full call row as one logical text line: `= memory · save · lesson/x` (with meta). */
+function callRowText(call) {
+  const parts = [call.icon, call.label && textWidth(call.label) ? ` ${call.label}` : ""];
+  let text = parts.join("");
+  if (call.text) text += text ? ` · ${call.text}` : call.text;
+  if (call.meta) text += `  ${call.meta}`;
+  return text.trim();
+}
+
+/** Greedy word wrap that never loses a character: the hard ones slice mid-word. */
+function wrapPlain(text, width) {
+  const lines = [];
+  let line = "";
+  for (const word of String(text ?? "").split(" ")) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (!line || segmentsWidth([{ text: candidate }]) <= width) {
+      line = candidate;
+      continue;
+    }
+    lines.push(line);
+    line = word;
+    while (segmentsWidth([{ text: line }]) > width) {
+      let take = "";
+      const chars = Array.from(line);
+      let cut = 0;
+      for (const ch of chars) {
+        if (textWidth(take + ch) >= width) break;
+        take += ch;
+        cut += 1;
+      }
+      lines.push(take);
+      line = chars.slice(cut).join("");
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 /** The top-rule right side: only the hint. The outcome lives in the footer. */
 function rightSide(hint, withHint) {
   return withHint && hint ? hint : "";
@@ -650,11 +690,23 @@ export function formatFrame(name, args = {}, result = null, options = {}) {
     ? bodySource(name, args, result, { ...options, expanded })
     : { lines: [], overflow: 0 };
   const bodyWidth = Math.max(1, width - FRAME_CHROME);
+  const lines = [...picked.lines];
+  if (expanded) {
+    // The expanded frame says the whole action, not the cut row the top rule
+    // carried: the uncut call, wrapped over as many lines as it needs. A save
+    // of memory already reads itself in the body (key, title, what), so its
+    // row repeats nothing.
+    const isMemorySave = name === "po_shell_memory" && String(args.action ?? "") !== "search";
+    if (!isMemorySave) {
+      const row = callRowText(formatCall(name, args, { cwd: options.cwd, full: true }));
+      lines.unshift(...wrapPlain(row, bodyWidth - 2));
+    }
+  }
   return {
     tone: call.tone,
     top: topLine(call, width, FRAME_HINT),
     bottom: bottomLine(meta, tone, width),
-    body: picked.lines.map((text) => ({ text: cutWidth(`  ${text}`, bodyWidth) })),
+    body: lines.map((text) => ({ text: cutWidth(`  ${text}`, bodyWidth) })),
     meta,
     extra,
     overflow: picked.overflow,
