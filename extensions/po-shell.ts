@@ -210,6 +210,34 @@ export default function poShellExtension(pi: ExtensionAPI) {
     return task;
   }
 
+  // Cache for approvePlanText so the file owner stays the single source of
+  // truth across rapid re-renders while the approval dialog blocks.
+  const APPROVE_PLAN_TTL_MS = 1000;
+  let approvePlanCache: { cwd: string; id: string; at: number; summary: string } | null = null;
+
+  /** Read the active task summary for an in-flight approve call.
+   *
+   * The human expands the row *while* the tool is running; result is null
+   * there, so we read from live state instead.  One second of cache keeps
+   * the file system calls from piling up across frames.
+   */
+  function approvePlanText(cwd: string, id: string | undefined) {
+    const now = Date.now();
+    const cacheKey = id ?? "active";
+    if (approvePlanCache && approvePlanCache.cwd === cwd && approvePlanCache.id === cacheKey && now - approvePlanCache.at < APPROVE_PLAN_TTL_MS) {
+      return approvePlanCache.summary;
+    }
+    let task: any = null;
+    try {
+      task = id ? getTask(cwd, id) : activeTask(cwd);
+    } catch {
+      task = null;
+    }
+    const summary = task ? taskSummary(task) : "(sin plan guardado)";
+    approvePlanCache = { cwd, id: cacheKey, at: now, summary };
+    return summary;
+  }
+
   /* --------------------------------- panel --------------------------------- */
 
   // `auto` means "do not exist while everything is normal": the panel is a
@@ -418,11 +446,33 @@ export default function poShellExtension(pi: ExtensionAPI) {
         // The top rule is drawn here in both modes: the call slot renders as soon
         // as the tool starts, so an expanded row still shows its header while the
         // command runs instead of appearing only when the result lands.
+        const expanded = Boolean(context?.expanded);
+        const running = context?.durationMs === undefined;
+        const isApprove = toolName === "po_shell_task" && args?.action === "approve";
+        // While the approval dialog blocks (running + expanded), the result is
+        // null and renderResult cannot paint a body.  Read the plan from live
+        // state so the human can inspect it before deciding.
+        if (expanded && running && isApprove) {
+          const cwd = context?.cwd ?? "";
+          const id = args?.id;
+          return frameComponent((width) => {
+            const frame = formatFrame(toolName, args ?? {}, { content: [{ type: "text" as const, text: approvePlanText(cwd, id) }] }, {
+              cwd,
+              width,
+              expanded: true,
+            });
+            const lines: string[] = [paintLine(frame.top, theme, frame.tone)];
+            for (const row of frame.body ?? []) {
+              lines.push(theme.fg("toolOutput", row.text));
+            }
+            return lines;
+          });
+        }
         return frameComponent((width) => {
           const frame = formatFrame(toolName, args ?? {}, null, {
             cwd: context?.cwd,
             width,
-            expanded: Boolean(context?.expanded),
+            expanded,
           });
           return [paintLine(frame.top, theme, frame.tone)];
         });
