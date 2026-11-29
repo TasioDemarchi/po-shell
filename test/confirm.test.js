@@ -40,18 +40,15 @@ test("the destructive dialogue has a title in words, never the raw guard key", (
   assert.equal(guardLabel("findDelete"), "bulk delete with find");
 });
 
-test("the plan dialogue shows a title and one short line, not the plan", () => {
+test("the plan dialogue carries only the title; the plan reads in the chat", () => {
   const task = {
     title: "Delegación real",
     plan: "1. U1 roles\n2. U2 superficies\n3. U3 perfil\n",
     planSummary: "5 unidades: roles, superficies, cap, perfil y docs.",
+    scope: "Escribir los worker missions",
   };
-  const title = planApprovalTitle(task);
-  assert.match(title, /^Approve plan · Delegación real\n5 unidades/);
-  assert.ok(!title.includes("U2 superficies"));
-
-  const noSummary = planApprovalTitle({ title: "Sin resumen", plan: "1. Primer paso concreto\n2. Otro" });
-  assert.match(noSummary, /^Approve plan · Sin resumen\nPrimer paso concreto$/);
+  // One line: the plan itself lives in the auto-expanded approve row.
+  assert.equal(planApprovalTitle(task), "Approve plan · Delegación real");
 
   assert.equal(planApprovalTitle({ title: "Vacía" }), "Approve plan · Vacía");
   assert.equal(planApprovalTitle(undefined), "Approve plan · task");

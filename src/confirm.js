@@ -46,25 +46,13 @@ export function destructiveTitle(verdict, input) {
   return `Allow destructive command · ${label}${detail}\n${previewCommand(input)}`;
 }
 
-const SUMMARY_LIMIT = 220;
-
-function firstLine(text) {
-  const line = String(text ?? "")
-    .split("\n")
-    .map((value) => value.replace(/^\s*(?:[-*+]|\d+[.)])\s*/, "").trim())
-    .find(Boolean) ?? "";
-  return line.length > SUMMARY_LIMIT ? `${line.slice(0, SUMMARY_LIMIT)}…` : line;
-}
-
 /**
- * Title of the plan approval. The detailed plan belongs in the agent's reply;
- * the dialog gets a title and one short line, so the human approves a decision
- * instead of re-reading the plan.
+ * Title of the plan approval: just what is being approved. The plan reads in
+ * the chat — the approve row auto-expands while this dialog blocks — so the
+ * dialog carries nothing else.
  */
 export function planApprovalTitle(task) {
-  const summary = String(task?.planSummary ?? "").trim() || firstLine(task?.plan);
-  const title = `Approve plan · ${task?.title ?? "task"}`;
-  return summary ? `${title}\n${summary}` : title;
+  return `Approve plan · ${task?.title ?? "task"}`;
 }
 
 /**
