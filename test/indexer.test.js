@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { indexProject, isIndexableSection, openContextDb, splitSections } from "../src/indexer.js";
 import { init, poShellPath, saveMemory } from "../src/kernel.js";
+import { projectIdentity } from "../src/project.js";
 
 process.env.PO_SHELL_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "po-shell-index-home-"));
 
@@ -284,4 +285,67 @@ test("migrate adds session_id to an old cost_events without losing rows", () => 
   const again = openContextDb(file);
   assert.equal(again.prepare("SELECT COUNT(*) AS n FROM cost_events").get().n, 1);
   again.close();
+});
+
+test("upsertProject migrates rows when root clashes with another id", () => {
+  const dir = tempProject();
+  const env = {
+    PO_SHELL_HOME: process.env.PO_SHELL_HOME,
+    PO_SHELL_CONTEXT_DB: path.join(dir, "context.db"),
+  };
+  const dbPath = env.PO_SHELL_CONTEXT_DB;
+
+  // Seed the DB as if it came from another machine (old id, same root).
+  const oldId = "id-viejo";
+  const db = openContextDb(dbPath);
+  const root = projectIdentity(dir, env).root;
+  db.prepare("INSERT INTO projects(id, name, root, updated_at) VALUES (?,?,?,?)").run(
+    oldId,
+    "root",
+    root,
+    "2025-01-01T00:00:00.000Z",
+  );
+  db.prepare(
+    "INSERT INTO memories(memory_key, project_id, scope, type, title, content, hash, updated_at) " +
+      "VALUES (?,?,?,?,?,?,?,?)",
+  ).run(
+    "vieja",
+    oldId,
+    "project",
+    "lesson",
+    "Old memory title",
+    "Content survived the migration.",
+    "abc123",
+    "2025-01-01T00:00:00.000Z",
+  );
+  db.close();
+
+  // Write a doc so doc_chunks get created.
+  writeDoc(dir, "readme.md", "# Readme\n\nHello world.");
+
+  // indexProject should succeed (not throw UNIQUE constraint), migrating the old id.
+  const result = runIndex(dir);
+  assert.ok(result);
+
+  const db2 = openContextDb(dbPath);
+  const currentId = projectIdentity(dir, env).id;
+
+  // Only one project row, with the current id.
+  const proj = db2.prepare("SELECT * FROM projects").get();
+  assert.equal(proj.id, currentId);
+  assert.equal(proj.root, root);
+  assert.equal(db2.prepare("SELECT COUNT(*) AS n FROM projects").get().n, 1);
+
+  // The old memory survived with the current project_id.
+  const mem = db2.prepare("SELECT * FROM memories WHERE memory_key = ?").get("vieja");
+  assert.ok(mem);
+  assert.equal(mem.project_id, currentId);
+
+  // doc_chunks exist and have the current project_id.
+  const chunks = db2.prepare("SELECT COUNT(*) AS n FROM doc_chunks").get();
+  assert.ok(chunks.n >= 1);
+  const firstChunk = db2.prepare("SELECT project_id FROM doc_chunks LIMIT 1").get();
+  assert.equal(firstChunk.project_id, currentId);
+
+  db2.close();
 });

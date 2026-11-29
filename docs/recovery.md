@@ -48,6 +48,10 @@ po-shell backup list               # backups del proyecto actual
 po-shell backup list --all         # backups de todos los proyectos
 po-shell restore <backup-dir> --yes
 po-shell restore <backup-dir> --yes --no-db
+
+Un restore completo seguido de `po-shell index --rebuild` funciona aunque el `context.db` venga de otra
+máquina: si el proyecto estaba indexado bajo otro id con el mismo `root`, el índice adopta la fila y
+migra los docs, los chunks, las memorias y el costo al id actual.
 po-shell restore <backup-dir> --yes --global
 po-shell integrity
 po-shell integrity --fix
@@ -195,7 +199,8 @@ Nunca muevas ni borres un directorio de proyecto sin backup previo.
 
 ## Restore selectivo
 
-- `--no-db`: no toca `context.db`; útil para recuperar solo tareas, reviews o config.
+- `--no-db`: no toca `context.db`; útil para recuperar solo tareas, reviews o config, o para conservar
+  el índice actual. Ya no hace falta para evitar el choque de `projects.root`: el índice lo resuelve.
 - `--global`: restaura también `global-memory/`; por defecto no se toca para no pisar otros proyectos.
 - Sin flags: restaura estado del proyecto y el snapshot completo de la DB.
 

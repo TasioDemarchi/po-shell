@@ -222,6 +222,18 @@ export function openContextDb(dbPath = contextDbPath()) {
 
 
 function upsertProject(db, project) {
+  // Detect root clash: same root, different id (e.g. after restore from another machine).
+  const clash = db
+    .prepare("SELECT id FROM projects WHERE root = ? AND id <> ?")
+    .get(project.root, project.id);
+  if (clash) {
+    const oldId = clash.id;
+    db.prepare("UPDATE docs SET project_id = ? WHERE project_id = ?").run(project.id, oldId);
+    db.prepare("UPDATE doc_chunks SET project_id = ? WHERE project_id = ?").run(project.id, oldId);
+    db.prepare("UPDATE memories SET project_id = ? WHERE project_id = ?").run(project.id, oldId);
+    db.prepare("UPDATE cost_events SET project_id = ? WHERE project_id = ?").run(project.id, oldId);
+    db.prepare("UPDATE projects SET id = ? WHERE id = ?").run(project.id, oldId);
+  }
   db.prepare(
     `INSERT INTO projects(id, name, root, updated_at)
      VALUES (?, ?, ?, ?)
