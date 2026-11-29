@@ -1110,3 +1110,226 @@ test("knowledgeSince ignores the automatic state snapshot", async () => {
   assert.equal(withLesson.decisions, 0);
   assert.equal(withLesson.total, 1, "a lesson still counts");
 });
+
+test("medium → high in implementing: planned, planApproved=false, riskEscalations", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Escalate to high", risk: "medium", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  const escalated = updateTask(dir, task.id, {
+    risk: "high",
+    riskReason: "se tocan pagos y datos sensibles",
+  });
+  assert.equal(escalated.risk, "high");
+  assert.equal(escalated.planApproved, false);
+  assert.equal(escalated.phase, "planned");
+  assert.equal(escalated.riskEscalations.length, 1);
+  assert.equal(escalated.riskEscalations[0].from, "medium");
+  assert.equal(escalated.riskEscalations[0].to, "high");
+  assert.equal(escalated.riskEscalations[0].reason, "se tocan pagos y datos sensibles");
+  assert.ok(escalated.riskEscalations[0].at);
+  assert.ok(!("riskReason" in escalated));
+  // Re-entering implementing should fail (plan approval needed).
+  assert.throws(
+    () => updateTask(dir, task.id, { phase: "implementing" }),
+    /plan approval/,
+  );
+});
+
+test("low → medium in implementing: keeps phase and planApproved", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Rise to medium", risk: "low", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing", planApproved: true });
+  const escalated = updateTask(dir, task.id, {
+    risk: "medium",
+    riskReason: "se toca el contrato publico",
+  });
+  assert.equal(escalated.risk, "medium");
+  assert.equal(escalated.phase, "implementing");
+  assert.equal(escalated.planApproved, true);
+  assert.ok(escalated.riskEscalations);
+  assert.equal(escalated.riskEscalations.length, 1);
+  assert.equal(escalated.riskEscalations[0].from, "low");
+  assert.equal(escalated.riskEscalations[0].to, "medium");
+});
+
+test("risk increase without reason throws /risk_reason/", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "No reason", risk: "low", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  assert.throws(
+    () => updateTask(dir, task.id, { risk: "high" }),
+    /risk_reason/,
+  );
+  assert.throws(
+    () => updateTask(dir, task.id, { risk: "high", riskReason: "corto" }),
+    /risk_reason/,
+  );
+});
+
+test("high → medium and high → low throw /open a new task/", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "No going down", risk: "high", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing", planApproved: true });
+  assert.throws(
+    () => updateTask(dir, task.id, { risk: "medium", riskReason: "unmotivated descent" }),
+    /open a new task/,
+  );
+  updateTask(dir, task.id, { phase: "planned" });
+  assert.throws(
+    () => updateTask(dir, task.id, { risk: "low", riskReason: "another descent" }),
+    /open a new task/,
+  );
+});
+
+test("a risk escalation writes task.risk_escalated", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Escalate with event", risk: "medium", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  updateTask(dir, task.id, {
+    risk: "high",
+    riskReason: "se tocan pagos y datos sensibles",
+  });
+  const events = fs.readFileSync(path.join(poShellPath(dir), "events.jsonl"), "utf8");
+  const lines = events.trim().split("\n").filter(Boolean);
+  const escEvent = lines.map((l) => JSON.parse(l)).find(
+    (e) => e.type === "task.risk_escalated",
+  );
+  assert.ok(escEvent, "expected a task.risk_escalated event");
+  assert.equal(escEvent.data.from, "medium");
+  assert.equal(escEvent.data.to, "high");
+  assert.equal(escEvent.data.reason, "se tocan pagos y datos sensibles");
+});
+
+test("a rejected escalation leaves no event", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Rejected escalation", risk: "medium", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  assert.throws(
+    () => updateTask(dir, task.id, { risk: "high" }),
+    /risk_reason/,
+  );
+  const events = fs.readFileSync(path.join(poShellPath(dir), "events.jsonl"), "utf8");
+  const lines = events.trim().split("\n").filter(Boolean);
+  const escEvent = lines.map((l) => JSON.parse(l)).find(
+    (e) => e.type === "task.risk_escalated",
+  );
+  assert.equal(escEvent, undefined, "should not have a task.risk_escalated event");
+});
+
+test("risk escalation to high with phase ready but no evidence rejects", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Late reject", risk: "medium", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  assert.throws(
+    () => updateTask(dir, task.id, { risk: "high", riskReason: "se toca auth", phase: "ready" }),
+    /returns the task to planned/,
+  );
+  const events = fs.readFileSync(path.join(poShellPath(dir), "events.jsonl"), "utf8");
+  const lines = events.trim().split("\n").filter(Boolean);
+  const escEvent = lines.map((l) => JSON.parse(l)).find(
+    (e) => e.type === "task.risk_escalated",
+  );
+  assert.equal(escEvent, undefined, "should not have a task.risk_escalated event");
+  const written = JSON.parse(fs.readFileSync(path.join(poShellPath(dir), "tasks", `${task.id}.json`), "utf8"));
+  assert.equal(written.risk, "medium");
+});
+
+test("riskReason is not persisted in the task JSON", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Persist reason", risk: "low", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  updateTask(dir, task.id, { risk: "medium", riskReason: "se toca el contrato publico" });
+  const written = JSON.parse(fs.readFileSync(path.join(poShellPath(dir), "tasks", `${task.id}.json`), "utf8"));
+  assert.ok(!("riskReason" in written));
+});
+
+test("risk escalation to high with conflicting phase throws", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Conflicting phase", risk: "medium", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  updateTask(dir, task.id, {
+    phase: "checking",
+    evidence: [
+      { kind: "checks", ok: true, ts: new Date().toISOString(), output: "ok" },
+    ],
+  });
+  assert.throws(
+    () => updateTask(dir, task.id, { risk: "high", riskReason: "se toca auth", phase: "ready" }),
+    /returns the task to planned/,
+  );
+});
+
+test("legacy task without risk field escalates from low", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Legacy risk", risk: "low", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  // Remove the risk field to simulate a legacy task.
+  const taskPath = path.join(poShellPath(dir), "tasks", `${task.id}.json`);
+  const raw = fs.readFileSync(taskPath, "utf8");
+  const obj = JSON.parse(raw);
+  delete obj.risk;
+  fs.writeFileSync(taskPath, JSON.stringify(obj));
+  // Now the task has no `risk` field: it should escalate from "low".
+  const escalated = updateTask(dir, task.id, { risk: "high", riskReason: "se toca auth" });
+  assert.equal(escalated.risk, "high");
+  assert.equal(escalated.planApproved, false);
+});
+
+test("same risk medium → medium is a no-op", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "No op", risk: "medium", featureDoc: doc });
+  updateTask(dir, task.id, { phase: "implementing" });
+  const updated = updateTask(dir, task.id, { risk: "medium" });
+  assert.equal(updated.risk, "medium");
+  assert.ok(!updated.riskEscalations || updated.riskEscalations.length === 0);
+});
+
+test("delivered task cannot escalate", () => {
+  const dir = tempRepo();
+  const task = createTask(dir, { title: "Cannot escalate delivered", risk: "low" });
+  updateTask(dir, task.id, { phase: "implementing" });
+  // Simulate a passing check evidence so we can reach "ready" then "delivered".
+  updateTask(dir, task.id, {
+    phase: "checking",
+    evidence: [
+      { kind: "checks", ok: true, ts: new Date().toISOString(), output: "ok" },
+    ],
+  });
+  updateTask(dir, task.id, { phase: "ready" });
+  const delivered = updateTask(dir, task.id, { phase: "delivered" });
+  assert.equal(delivered.phase, "delivered");
+  assert.throws(
+    () => updateTask(dir, task.id, { risk: "medium", riskReason: "just in case" }),
+    /delivered/,
+  );
+});
+
+test("blocked → high: keeps blocked, planApproved=false", () => {
+  const dir = tempRepo();
+  const doc = featureDoc(dir);
+  const task = createTask(dir, { title: "Blocked escalate", risk: "low", featureDoc: doc });
+  updateTask(dir, task.id, {
+    phase: "blocked",
+    next: "Waiting on infra",
+  });
+  const escalated = updateTask(dir, task.id, {
+    risk: "high",
+    riskReason: "el bloqueador es auth",
+  });
+  assert.equal(escalated.risk, "high");
+  assert.equal(escalated.phase, "blocked");
+  assert.equal(escalated.planApproved, false);
+  assert.ok(escalated.riskEscalations);
+  assert.equal(escalated.riskEscalations.length, 1);
+});

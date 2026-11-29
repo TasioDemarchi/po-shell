@@ -679,7 +679,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
     name: "po_shell_task",
     label: "po-shell task",
     description:
-      "Manage the deterministic work state. Actions: new (title, risk, scope, out_of_scope, plan), phase (id?, phase), approve (id?, high-risk plan), list, show (id?). Risk: low=local reversible/docs; medium=normal behavior; high=auth/permissions/secrets, payments, migrations, public contracts, infra/deploy, concurrency or irreversible actions. High-risk tasks require a saved plan and human approval before editing: `plan` carries the detailed plan you explain in your reply, `plan_summary` is one or two lines for the approval dialogue. Delegation profile: inline (default, the parent implements) or delegate-writes (the parent decides, explores, writes docs/features and commits; every code mutation goes to a bounded worker with surfaces).",
+      "Manage the deterministic work state. Actions: new (title, risk, scope, out_of_scope, plan), phase (id?, phase), approve (id?, high-risk plan), list, show (id?), update (phase, risk, scope, plan, plan_summary, delegation, next). Risk: low=local reversible/docs; medium=normal behavior; high=auth/permissions/secrets, payments, migrations, public contracts, infra/deploy, concurrency or irreversible actions. Risk only goes up (low→medium→high); lowering requires a new task. Increasing risk demands `risk_reason` (≥8 chars). Reaching high re-arms approval: the task resets to `planned` (or stays `blocked`) with `planApproved=false` and needs `action: \"approve\"` before implementing again. High-risk tasks require a saved plan and human approval before editing: `plan` carries the detailed plan you explain in your reply, `plan_summary` is one or two lines for the approval dialogue. Delegation profile: inline (default, the parent implements) or delegate-writes (the parent decides, explores, writes docs/features and commits; every code mutation goes to a bounded worker with surfaces).",
     parameters: Type.Object({
       action: Type.Optional(
         Type.Union([
@@ -736,6 +736,12 @@ export default function poShellExtension(pi: ExtensionAPI) {
       ),
       plan_summary: Type.Optional(Type.String()),
       next: Type.Optional(Type.String()),
+      risk_reason: Type.Optional(
+        Type.String({
+          description:
+            "With action=update: required when increasing risk (at least 8 characters). Risk only goes up; going back requires a new task.",
+        }),
+      ),
       acceptance: Type.Optional(Type.Array(Type.String())),
       delegation: Type.Optional(
         Type.Union([Type.Literal("inline"), Type.Literal("delegate-writes")]),
@@ -817,6 +823,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
           const task = updateTask(cwd, params.id, {
             phase: params.phase,
             risk: params.risk,
+            riskReason: params.risk_reason,
             scope: params.scope,
             plan: params.plan,
             planSummary: params.plan_summary,

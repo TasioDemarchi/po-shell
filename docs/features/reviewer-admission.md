@@ -49,7 +49,6 @@ débil que el cambio que revisa") y desincentiva usarlo.
 
 ## Out of scope
 
-- Escalado `escalate` a mitad de task (queda asociado a la creacción; se toma en otro corte).
 - FTD (R1/R3) del jefe y native assess.
 - Verificadores siempre: el freeze del kernel sigue siendo la primera línea.
 

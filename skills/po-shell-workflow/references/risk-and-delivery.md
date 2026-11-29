@@ -21,6 +21,9 @@ this adds the operational detail.
 - A large refactor covered by tests may be `medium`, but split it into units.
 - Add the risky paths declared by the project's `AGENTS.md`.
 - If the change touches auth, payments, migrations, shared contracts or concurrency: `risk: "high"`.
+- A task's risk only goes up. If the work turns out riskier, `po_shell_task` with `action: "update"`,
+  `risk` and `risk_reason`: reaching `high` resets the approval, returns the task to `planned` and
+  needs `action: "approve"` again. To work with less risk, open a new task.
 
 ## During work
 

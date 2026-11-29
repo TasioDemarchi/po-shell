@@ -397,6 +397,36 @@ export function updateTask(cwd, id, patch = {}, env = process.env) {
   if (cleanPatch.risk && !RISKS.includes(cleanPatch.risk)) {
     throw new Error(`risk must be one of ${RISKS.join(", ")}`);
   }
+  // Monotonic risk: only goes up. No-op if same or unchanged.
+  let esc = null;
+  if (cleanPatch.risk && cleanPatch.risk !== task.risk) {
+    const from = RISKS.includes(task.risk) ? task.risk : "low";
+    const to = cleanPatch.risk;
+    const fromRank = RISK_RANK[from];
+    const toRank = RISK_RANK[to];
+    if (toRank < fromRank) {
+      throw new Error(
+        `risk only goes up (${from} → ${to}): open a new task for lower risk`,
+      );
+    }
+    if (task.phase === "delivered") {
+      throw new Error(
+        "a delivered task cannot escalate its risk: open a new task",
+      );
+    }
+    if (toRank > fromRank) {
+      const reason = String(cleanPatch.riskReason ?? "").trim();
+      if (reason.length < 8) {
+        throw new Error("a risk increase needs risk_reason (at least 8 characters)");
+      }
+      esc = { from, to, reason };
+      if (to === "high" && cleanPatch.phase && !["planned", "blocked"].includes(cleanPatch.phase)) {
+        throw new Error(
+          `a risk escalation to high returns the task to planned; do not pass phase: ${cleanPatch.phase} in the same call`,
+        );
+      }
+    }
+  }
   if (cleanPatch.delegation && !DELEGATIONS.includes(cleanPatch.delegation)) {
     throw new Error(`delegation must be one of ${DELEGATIONS.join(", ")}`);
   }
@@ -408,6 +438,19 @@ export function updateTask(cwd, id, patch = {}, env = process.env) {
     updatedAt: nowIso(),
     evidence: cleanPatch.evidence ?? task.evidence,
   };
+  delete next.riskReason;
+  // Apply risk escalation state (after `next` exists).
+  if (esc) {
+    next.riskEscalations = [
+      ...(task.riskEscalations ?? []),
+      { from: esc.from, to: esc.to, reason: esc.reason, at: nowIso() },
+    ];
+    if (esc.to === "high") {
+      next.planApproved = false;
+      next.phase = task.phase === "blocked" ? "blocked" : "planned";
+      next.next = patch.next ?? "Riesgo escalado a high: plan pendiente de aprobación.";
+    }
+  }
   // The clock starts when the work starts. `ready` only accepts a check that ran
   // after this instant, so evidence from an earlier round cannot vouch for this
   // one. Re-entering `implementing` (including a failed check) moves the clock.
@@ -485,6 +528,10 @@ export function updateTask(cwd, id, patch = {}, env = process.env) {
     }
   }
   writeJson(path.join(tasksDir(cwd, env), `${task.id}.json`), next);
+  // Emit escalation event after the write so a rejected patch never leaves a stale event.
+  if (esc) {
+    appendEvent(cwd, "task.risk_escalated", { id: task.id, from: esc.from, to: esc.to, reason: esc.reason }, env);
+  }
   // The pointer moves only once the patch landed: a rejected patch (invalid phase,
   // ready without evidence, the feature_doc gate) leaves it exactly where it was.
   if (explicit && activeTaskId(cwd, env) !== task.id) setActiveTask(cwd, task.id, env);
