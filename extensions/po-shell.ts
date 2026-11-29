@@ -449,10 +449,11 @@ export default function poShellExtension(pi: ExtensionAPI) {
         const expanded = Boolean(context?.expanded);
         const running = context?.durationMs === undefined;
         const isApprove = toolName === "po_shell_task" && args?.action === "approve";
-        // While the approval dialog blocks (running + expanded), the result is
-        // null and renderResult cannot paint a body.  Read the plan from live
-        // state so the human can inspect it before deciding.
-        if (expanded && running && isApprove) {
+        // While the approval dialog blocks (running), the result is null and
+        // renderResult cannot paint a body.  Read the plan from live state so
+        // the human can inspect it before deciding; this branch auto-expands
+        // regardless of the global `expanded` toggle.
+        if (running && isApprove) {
           const cwd = context?.cwd ?? "";
           const id = args?.id;
           return frameComponent((width) => {
