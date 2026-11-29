@@ -722,17 +722,30 @@ test("the expanded body is every result line, cut to the inner width", () => {
     Array.from({ length: 10 }, (_, index) => `  line ${index + 1}`),
   );
 
-  // A memory save is never expanded past three lines: the extension returns the
-  // summary (key, title, what) and that summary is the whole body.
+  // A memory save is summarized from the call's args, not from the result: an
+  // old row whose frozen result is one line expands to the same three lines a
+  // new one gets.
+  const oldRow = frameOf(
+    "po_shell_memory",
+    { action: "save", title: "lesson/old", what: "keep the frame narrow" },
+    result("Memoria guardada: lesson-old"),
+    { expanded: true },
+  );
+  assert.deepEqual(
+    oldRow.body.map((row) => row.text),
+    ["  Memoria guardada: lesson-old", "  lesson/old", "  keep the frame narrow"],
+  );
+  assert.equal(oldRow.overflow, 0);
+
+  // Extra args beyond the ceiling do not make the body grow.
   const memory = frameOf(
     "po_shell_memory",
-    { action: "save", what: "keep the frame narrow" },
-    result("Memoria guardada: lesson/frame\nkeep the frame narrow\nand one more line\nand a fourth"),
+    { action: "save", title: "lesson/frame", what: "keep the frame narrow" },
+    result("Memoria guardada: lesson/frame\nlesson/frame\nkeep the frame narrow\nand a fourth"),
     { expanded: true },
   );
   assert.equal(memory.body.length, 3, "the save sticks to three lines");
-  assert.equal(memory.overflow, 1);
-  assert.equal(memory.body[0].text, "  Memoria guardada: lesson/frame");
+  assert.equal(memory.overflow, 0);
 
   // A failure shows the whole result too, head first, not only the tail.
   const failed = frameOf("bash", { command: "npm test" }, result(ten), { expanded: true, isError: true });

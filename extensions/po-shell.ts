@@ -23,7 +23,6 @@ import {
   homePath,
   isolationPrompt,
   modelLabel,
-  memorySaveLines,
   oneLine,
   panelRows,
   shouldShowPanel,
@@ -890,10 +889,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
             aliases: params.aliases ?? "",
             status: params.status ?? "",
           });
-          return text(
-            `Memoria guardada: ${result.slug}` +
-              memorySaveLines(params),
-          );
+          return text(`Memoria guardada: ${result.slug}`);
         }
         const result = await searchContext(ctx.cwd, params.query ?? "", {
           kinds: ["memory"],

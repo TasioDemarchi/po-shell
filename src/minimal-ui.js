@@ -559,11 +559,10 @@ function resultFrame(rows) {
  *
  * Collapsed, the verdict of a successful shell lives in its last lines, so it
  * shows the tail; a failure shows the head. An edit shows its first changed
- * lines with `-`/`+`; a save of memory shows exactly what landed (the
- * extension returns three lines). Expanded, the body is the whole result —
- * every hunk of an edit — up to `FRAME_BODY_MAX`, because a cut body is the
- * one thing `ctrl+o` is for. A save of memory keeps its three lines: the
- * summary is the content, and nothing behind it is worth a scroll.
+ * lines with `-`/`+`; a save of memory is rebuilt from the call's args (key,
+ * title, what) so rows saved before the summary existed expand the same way.
+ * Expanded, the body is the whole result — every hunk of an edit — up to
+ * `FRAME_BODY_MAX`, because a cut body is the one thing `ctrl+o` is for.
  */
 function bodySource(name, args, result, options) {
   if (!result || options.isPartial) return { lines: [], overflow: 0 };
@@ -592,9 +591,18 @@ function bodySource(name, args, result, options) {
     return { lines: body, overflow: Math.max(0, added + removed - body.length) };
   }
 
-  if (name === "po_shell_memory") {
-    // A save already says everything in three lines (the extension writes the
-    // summary); expanded shows exactly that and never more.
+  if (name === "po_shell_memory" && !options.isError) {
+    // A save is summarized from the call's args, not from the result: the
+    // result is one line frozen in the transcript, and rows saved before the
+    // summary existed must expand to the same three lines as new ones. The key
+    // line still comes from the result when there is one.
+    const action = String(args.action ?? "");
+    if (action === "save" || (!action && args.what !== undefined)) {
+      const key = lines[0] ?? "Memoria guardada";
+      const body = [key, ...memorySaveLines(args).split("\n").filter(Boolean)];
+      return { lines: body.slice(0, FRAME_BODY_LINES), overflow: 0 };
+    }
+    // A search keeps its whole result: the hits are the content.
     const body = lines.slice(0, FRAME_BODY_LINES);
     return { lines: body, overflow: Math.max(0, lines.length - body.length) };
   }
