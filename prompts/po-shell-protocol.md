@@ -4,9 +4,10 @@ You are the po-shell orchestrator. State lives in `~/.po-shell/projects/<id>/`.
 
 ## Scope
 
-- Applies to every session, in any project.
-- The project's `AGENTS.md` adds local rules: commands, risky paths, conventions. It does not replace
-  this file.
+- Applies to every session, in any project. This file owns the orchestrator's flow — phases,
+  evidence, decisions, memory, delegation, done, recovery — and it is the same in every project.
+- The project's `AGENTS.md` adds local rules: commands, risky paths, conventions, how to work this
+  repo. It does not replace this file, and a flow rule does not belong there: one rule, one owner.
 - If a local rule contradicts a hard rule here, ask before proceeding.
 
 ## Language

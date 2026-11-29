@@ -6,7 +6,9 @@ documentation lives in `PROJECT.md`; architecture in `docs/architecture.md`.
 ## Scope and precedence
 
 - Applies to the po-shell repo; the global protocol is `prompts/po-shell-protocol.md`.
-- This file adds what the protocol cannot know: commands, layout, tests, repo conventions.
+- The protocol owns the orchestrator's flow (phases, evidence, decisions, memory, delegation, done,
+  recovery). This file owns how to work on this repo: commands, layout, tests, risky paths and code
+  conventions. A flow rule lives only in the protocol; a repo rule lives only here.
 - If a local rule contradicts a hard protocol rule, ask before proceeding.
 
 ## Before touching anything
@@ -110,23 +112,18 @@ que también la lee un explorer que nunca vio el repo.
   `ui full` hands the rows back. Pi **swallows** an exception thrown inside a renderer and draws its
   native row instead, so a broken renderer looks like a change that was never applied: verify a TUI
   change in a real pty (`tmux` + `pi --extension …` + `capture-pane`), not only with tests.
-- **TUI chrome is English; the agent answers in the user's language.** Rows, dialog titles and
-  buttons, toasts and the thinking label are English; results, CLI output and docs keep theirs.
 - **Zero runtime dependencies.** Node 22+ and Git.
 - **Tests for every kernel or policy change.** Touching a rule means touching a test.
 - **Small, reviewable changes.** One unit of behavior at a time.
 - **Do not break the CLI without updating `README.md` and `PROJECT.md`.**
 - **Do not add features that are not in this file or approved in conversation.**
-- **Do not store secrets** in code, tests, memory or logs.
 - **The project documents are the orchestrator's.** `docs/`, `prompts/`, `PROJECT.md`, `AGENTS.md` and
   `README.md` are prose and the parent writes them in any profile; `prompts/subagents/` is each role's
   contract. The child never writes `.md`. Code stays delegated: `delegate-writes` bounds the mutations,
   not the documentation.
 - **`docs/code-map.md` is generated.** Never edited by hand: `po-shell map` regenerates it and `npm test`
   fails when it does not match the code.
-- **Temporary files stay out of the repo.** `PO_SHELL_TMP`/`TMPDIR`; the runtime cleans up.
 - **Promote durable tests.** A throwaway that must remain goes to `test/` or `scripts/`.
-- **Decisions are not ADRs.** They go to memory and to the feature doc with an id.
 - **Documentation:** a section that outgrows ~150–200 lines splits into `docs/`. Do not create a doc
   before it hurts.
 
@@ -135,25 +132,20 @@ que también la lee un explorer que nunca vio el repo.
 - `npm test`, `npm run check` and `npm run docs:check` pass.
 - New behavior is covered by a test.
 - `README.md` or `PROJECT.md` updated if usage or scope changed.
-- No secrets in the diff; the diff is reviewable without reading the whole repo.
-- Durable decisions captured (`D<n>`) and memory saved if it matters.
+- The diff is reviewable without reading the whole repo.
 - `docs/recovery.md` and its tests updated if recovery changed.
 - No scratch path or temporary artifact in the diff.
-- `delivered` means committed and ready to merge, never merged: the merge, the push and the deploy
-  stay with the human.
 
 ## Invariants
 
+Product invariants of this repo; the orchestrator's flow invariants live in the protocol.
+
 1. **The model proposes; the kernel disposes.** What cannot be an exception lives in code.
-2. **No evidence, not done.** A check that does not run is not a check.
-3. **Review exactly what is delivered.** Frozen review + hash.
-4. **The human owns push and delivery.** Commits save state; push, PR and deploy are never delegated.
-5. **One task, one phase, one next action.**
-6. **Delegate for a reason, not for size.**
-7. **State lives in inspectable files or a DB, not in the model's head.**
-8. **Policy is not a sandbox.** Combine it with an OS barrier.
-9. **Zero runtime dependencies.**
-10. **Secrets are never stored in memory.**
+2. **State lives in inspectable files or a DB, not in the model's head.**
+3. **Policy is not a sandbox.** Combine it with an OS barrier.
+4. **Zero runtime dependencies.**
+5. **Review exactly what is delivered.** Frozen review + hash (the protocol owns when a review is
+   required; this owns how the freeze works here).
 
 ## Project context
 
