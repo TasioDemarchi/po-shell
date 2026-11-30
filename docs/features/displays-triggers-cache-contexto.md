@@ -88,7 +88,9 @@ declara alcance; explorar con prompts vagos es legítimo.
 
 ## Units
 
-1. Esta doc (hecha).
+1. Esta doc (hecha). D1 (no implementar por ahora, la doc queda como
+   referencia) se aplicó al cerrar #87; la implementación futura referencia D1
+   y elige los umbrales de la tabla de arriba como punto de partida.
 2. Implementación de triggers: task aparte, medium, con decision del humano
    sobre umbrales y copy (chrome en inglés).
 
@@ -96,3 +98,7 @@ declara alcance; explorar con prompts vagos es legítimo.
 
 Cambiar `context-guard` (es modelo-facing); implementar el display del
 *expected rebuild* de CC en esta doc.
+
+## Decisions
+
+- D1 — No implementar los triggers todavía: la doc de diseño docs/features/displays-triggers-cache-contexto.md queda como referencia para cuando se retome.
