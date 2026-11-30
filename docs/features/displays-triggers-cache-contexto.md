@@ -52,7 +52,7 @@ cuerpo real del documento citado:
   (NOTES.md, todos); subagentes que devuelven resúmenes de 1–2k tokens en vez
   de explorar en el contexto propio.
 
-## Design
+## Design (cerrado en D2; los tabulares de abajo son el investigado, D2 manda)
 
 ### Señal 1 — `cache N%` en el footer
 
@@ -70,29 +70,36 @@ cuerpo real del documento citado:
 | `≥ 70%` | compactar ya; si el contexto crece por archivos grandes → subagente; por output grande → soltarlo con `/compact <focus>` (CC troubleshooting: thrashing) |
 | Warn ya activo en el guard (15/30%) | son niveles para *el modelo* (delegar); para compactar a estas dosis el humano necesita la acción visible |
 
-### Señal 3 — compactaciones acumuladas
+### Señal 3 — compactaciones acumuladas (D2 f)
 
-- Contarlas en el ledger de la sesión (~1 línea por compactación).
-- ≥ 4 compactaciones en la misma sesión: «fidelidad baja: cerrá el tema o
-  cambiá a sesión nueva» (context rot + resúmenes de resúmenes; el artículo de
-  Anthropic señala la pérdida sutil de contexto como el riesgo real).
+- Señal propia con hint y bloque en `/hints`. Contadas en memoria de sesión
+  desde los eventos `session_compact`.
+- ≥ 3 compactaciones → amarillo: la calidad empieza a degradar, cerrá el tema
+  pronto. ≥ 5 → rojo: sesión nueva, llevate las decisiones, no el historial
+  (context rot + resúmenes de resúmenes).
 
-### Prácticas de comunicación (para docs del usuario)
+### Visual (D2 b/d)
 
-De best-practices.md verificado: prompt específico (archivo, síntoma,
-"arreglado" se ve así) ahorra una ronda de corrección; lo que el modelo no
-puede leer del repo es lo único que conviene escribir; decisiones y reglas a
- disco (AGENTS.md/memory) porque lo dicho en chat puede perderse al compactar;
-spec en un archivo y **sesión nueva** para construir; pedir *"be ambitious"*
-declara alcance; explorar con prompts vagos es legítimo.
+- **Hint de alerta**: mensaje del harness, negrita centrada al ancho entre dos
+  rules con el color del nivel, `⚠` y sin `ctrl+o`. Un disparo por cruce de
+  umbral; a la vez solo el hint de mayor prioridad; sin hint para cold cache.
+- **Footer**: `ctx` y `cache` coloreados del nivel (semántico del theme:
+  `ok/dim`, azul `notice`, amarillo `warn`, rojo `urgent`), sincronizados con
+  el hint por una única función de evaluación.
+- **`/hints`**: siempre tres bloques completos (ctx, cache, compactaciones),
+  mensaje por estado incluso en verde («no hace falta nada»), iconos por
+  severidad (`✓ ok`, `ℹ notice`, `⚠ warn/urgent`), marco igual a la alerta pero
+  atenuado. El texto enseña la escala: cada bloque nombra su umbral.
+- **Estado**: niveles y «ya avisado» en memoria de sesión (como
+  `sessionCredits`), sin persistencia en disco.
 
 ## Units
 
-1. Esta doc (hecha). D1 (no implementar por ahora, la doc queda como
-   referencia) se aplicó al cerrar #87; la implementación futura referencia D1
-   y elige los umbrales de la tabla de arriba como punto de partida.
-2. Implementación de triggers: task aparte, medium, con decision del humano
-   sobre umbrales y copy (chrome en inglés).
+1. Esta doc (hecha). D1 quedó superada por D2: los triggers sí se
+   implementan cuando se cree el task.
+2. Implementación (task aparte, medium): evaluación única de niveles, hint en
+   cuadro de alerta, colores del footer, contador de compactaciones, `/hints`
+   con los copy por estado en inglés, tests y verificación en TUI real.
 
 ## Non-goals
 
@@ -102,3 +109,4 @@ Cambiar `context-guard` (es modelo-facing); implementar el display del
 ## Decisions
 
 - D1 — No implementar los triggers todavía: la doc de diseño docs/features/displays-triggers-cache-contexto.md queda como referencia para cuando se retome.
+- D2 — Diseño de triggers cerrado y aprobado: (a) escala ctx verde <30 / azul 30-50 / amarillo 50-70 / rojo ≥70; cache dim ≥90, amarillo <90 estable, rojo por invalidación repetida, cold cache sin color; (b) hint como mensaje del harness (negrita centrada, rules con color de alerta, sin ctrl+o, un disparo por cruce, solo el de mayor prioridad); (c) footer ctx/cache coloreado sincronizado por la misma evaluación; (d) comando /hints que devuelve siempre 3 bloques (ctx, cache, compactaciones) con mensaje por estado incluso en verde, iconos por severidad (✓/ℹ/⚠), estilo atenuado respecto de la alerta; (e) estado de hints en memoria de sesión; (f) compactaciones como señal propia: amarillo ≥3, rojo ≥5.
