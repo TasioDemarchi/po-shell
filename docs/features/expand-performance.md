@@ -58,12 +58,14 @@ la terminal deja de ser lenta al escribir y scrollear. Tres palancas:
 
 ## Units
 
-- [ ] **U1 (A+C) — Cache y 50 recientes.** `frameComponent` con cache por clave y `lastComponent`;
-      registro de recencia en `src/minimal-ui.js` (puro, testable) y gate en el renderer.
-- [ ] **U2 (B) — Techo y `/output`.** `FRAME_BODY_MAX` configurable a 100; comando `/output` con
-      lista y ventana scrollable; tests del techo y del parser de resultados.
-- [ ] **U3 — Verificación pty.** Medición de CPU por tecla colapsado/expandido antes y después, y
-      el flujo de `/output` en pty real.
+- [x] **U3 (B) — Techo y `/output`.** `FRAME_BODY_MAX` configurable con `PO_SHELL_FRAME_BODY_MAX`;
+      comando `/output` con lista y ventana con texto completo; tests del parseo. (D1)
+- [x] **U2 (C) — 50 recientes.** Registro de recencia en `src/minimal-ui.js`; el toggle expande
+      solo las últimas 50 filas. (D2)
+- [x] **U1 (A) — Cache.** `frameComponent` con cache por clave y `lastComponent`; `invalidate()`
+      limpia.
+- [x] **U4 — Verificación pty.** CPU por ráfaga de 100 teclas colapsado 6cs vs expandido 5cs en
+      sesión sintética de 60 filas (cap 50 activo); `/output` lista + ventana verificadas.
 
 ## Decisions
 
@@ -71,3 +73,4 @@ la terminal deja de ser lenta al escribir y scrollear. Tres palancas:
   visor completo es un overlay que no infla el buffer del transcript.
 - D2 — Expandir todo afecta a las 50 filas más recientes: el toggle sigue existiendo pero su
   promesa con techo es 'lo último completo, lo viejo colapsado'.
+- D3 — Expandir todo rinde: cache del frame por clave (A), techo del cuerpo configurable (B, default 100, PO_SHELL_FRAME_BODY_MAX) con el texto completo a demanda en /output, y el toggle global expande solo las 50 filas más recientes (C).
