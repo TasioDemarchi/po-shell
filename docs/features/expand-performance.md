@@ -65,7 +65,7 @@ la terminal deja de ser lenta al escribir y scrollear. Tres palancas:
 - [x] **U1 (A) — Cache.** `frameComponent` con cache por clave y `lastComponent`; `invalidate()`
       limpia.
 - [x] **U4 — Verificación pty.** CPU por ráfaga de 100 teclas colapsado 6cs vs expandido 5cs en
-      sesión sintética de 60 filas (cap 50 activo); `/output` lista + ventana verificadas.
+      sesión sintética de 60 filas (cap 50 activo); `/output` lista + ventana verificadas. (D3)
 
 ## Decisions
 
