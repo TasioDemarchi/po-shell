@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { Container, Text } from "@earendil-works/pi-tui";
+import { Box, Container, Text } from "@earendil-works/pi-tui";
 import {
   cacheLabel,
   contextLabel,
@@ -23,6 +23,7 @@ import {
   formatResult,
   gitLabel,
   homePath,
+  hintBlock,
   isolationPrompt,
   modelLabel,
   oneLine,
@@ -42,7 +43,7 @@ import { memoryAction, taskAction } from "../src/tool-defaults.js";
 import { PACKAGE_ROOT } from "../src/shell.js";
 import { mutatingCommand } from "../src/policy.js";
 import { semanticConfig } from "../src/semantic.js";
-import { cacheHit, planLines, sessionMetrics, statsLines } from "../src/stats.js";
+import { cacheHit, planLines, sessionMetrics, statsLines, evaluateHints, hitRateRing } from "../src/stats.js";
 import { windowFrame, windowWidth } from "../src/window.js";
 import { askOptions, isFollowUp } from "../src/decisions.js";
 import { looksUnfilled } from "../src/scaffold.js";
@@ -160,6 +161,22 @@ export default function poShellExtension(pi: ExtensionAPI) {
   // Session prompt-cache aggregation for the footer hit-rate label.
   let sessionCacheRead = 0;
   let sessionInput = 0;
+
+  /* ------------------------- hint state (session memory) ----------------- */
+
+  /** Per-signal last-seen level and whether that level was already shown. */
+  let hintCtxLevel = "ok";
+  let hintCtxShown = false;
+  let hintCacheLevel = "ok";
+  let hintCacheShown = false;
+  let hintCompactionLevel = "ok";
+  let hintCompactionShown = false;
+  /** Compaction counter accumulated from session_compact events. */
+  let hintCompactionCount = 0;
+  /** Ring buffer of last 5 per-turn hit rates for repeated-invalidation. */
+  const hitRateRingBuffer = hitRateRing(5);
+  /** Evaluated hint levels stored once per turn, read by footer render. */
+  let hintLevels: { ctx: { level: string; text: string }; cache: { level: string; text: string }; compaction: { level: string; text: string } } | null = null;
 
   const GIT_TTL_MS = 2000;
   const TASK_TTL_MS = 1000;
@@ -393,6 +410,30 @@ export default function poShellExtension(pi: ExtensionAPI) {
    * One line, replacing Pi's footer rather than sitting under it: two bars is
    * one bar too many. `full` restores the native one.
    */
+  /** Map a signal level to a Pi theme color for the footer (dim for ok). */
+  function hintLevelRole(level: string): string {
+    if (level === "urgent") return "error";
+    if (level === "warn") return "warning";
+    if (level === "notice") return "accent";
+    return "dim"; // ok → dim so the healthy footer stays quiet
+  }
+
+  function hitRate(): number | null {
+    return cacheHit({ cached: sessionCacheRead, input: sessionInput });
+  }
+
+  /** Color right-block parts based on stored hint levels (no side effects). */
+  function coloredParts(right: any[], theme: any) {
+    if (!hintLevels) return right.map((part: any) => ({ ...part }));
+    const ctxColor = hintLevelRole(hintLevels.ctx.level);
+    const cacheColor = hintLevelRole(hintLevels.cache.level);
+    return right.map((part: any, i: number) => {
+      if (i === 1) return { ...part, text: theme.fg(cacheColor, part.text) }; // cache
+      if (i === 2) return { ...part, text: theme.fg(ctxColor, part.text) }; // context
+      return { ...part };
+    });
+  }
+
   function applyFooter(ctx: any) {
     if (!ctx.hasUI) return;
     if (!minimal) {
@@ -402,21 +443,21 @@ export default function poShellExtension(pi: ExtensionAPI) {
     ctx.ui.setFooter((_tui: any, theme: any, footerData: any) => ({
       render(width: number) {
         const git = gitState(ctx.cwd, footerData?.getGitBranch?.() ?? "");
-        const usage = ctx.getContextUsage?.();
         const model = (ctx.model as any)?.id ?? (ctx.model as any)?.name ?? "";
-        const hitRate = cacheHit({ cached: sessionCacheRead, input: sessionInput });
+        const rightParts = [
+          { text: creditLabel(sessionCredits, { known: sessionCreditsKnown }), keep: true },
+          { text: cacheLabel(hitRate()) ?? "", compact: cacheLabel(hitRate(), { compact: true }) ?? "", keep: true },
+          { text: contextLabel(ctx.getContextUsage?.()?.percent), keep: true },
+          { text: modelLabel(model, ctx.thinkingLevel), compact: shortModel(model) },
+        ];
+        const coloredRight = coloredParts(rightParts, theme);
         const parts = {
           left: [
             { text: homePath(ctx.cwd), compact: path.basename(ctx.cwd) },
             { text: gitLabel(git.branch, git.dirty), compact: git.branch },
             { text: taskLabel(currentTask(ctx.cwd)) },
           ],
-          right: [
-            { text: creditLabel(sessionCredits, { known: sessionCreditsKnown }), keep: true },
-            { text: cacheLabel(hitRate) ?? "", compact: cacheLabel(hitRate, { compact: true }) ?? "", keep: true },
-            { text: contextLabel(usage?.percent), keep: true },
-            { text: modelLabel(model, ctx.thinkingLevel), compact: shortModel(model) },
-          ],
+          right: coloredRight,
         };
         return [theme.fg("dim", footerLine(parts, { width }))];
       },
@@ -441,9 +482,27 @@ export default function poShellExtension(pi: ExtensionAPI) {
     applyPanel(ctx);
   }
 
+  /* --------------------- message renderer (po-shell-hint) --------------------- */
+
+  pi.registerMessageRenderer("po-shell-hint", (message: any, _ctx: any, theme: any) => {
+    const role = hintLevelRole(message?.details?.level ?? "warn");
+    const width = Math.max(60, Math.min(120, process.stdout.columns || 80));
+    const block = hintBlock(message.details.level, String(message.content), width, { muted: false });
+    const tinted = block.lines.map((line: string) => theme.fg(role, line));
+    return new Box(0, 1, (t) => theme.bg("customMessageBg", t), ...tinted.map((s: string) => new Text(s, 0, 0)));
+  });
+
   pi.on("session_start", async (_event, ctx) => {
     minimal = uiMode(process.env) === "minimal";
     applyUi(ctx);
+    // Reset hint state on session restart: levels and shown flags.
+    hintCtxLevel = "ok";
+    hintCtxShown = false;
+    hintCacheLevel = "ok";
+    hintCacheShown = false;
+    hintCompactionLevel = "ok";
+    hintCompactionShown = false;
+    hintCompactionCount = 0;
   });
 
   pi.registerCommand("ui", {
@@ -612,6 +671,61 @@ export default function poShellExtension(pi: ExtensionAPI) {
       ctx.ui.notify(
         `Semantic: ${value}${value === "on" && !available ? " (no Nan credentials/models)" : ""}`,
         value === "on" && !available ? "warning" : "info",
+      );
+    },
+  });
+
+  /** Muted hint blocks for /hints, built from the real evaluated state. */
+  function hintsBlocks(width: number, ctxPercent: number): string[] {
+    const result = evaluateHints({
+      ctxPercent,
+      cacheStats: { cached: sessionCacheRead, input: sessionInput },
+      compactionCount: hintCompactionCount,
+      recentRates: hitRateRingBuffer.values(),
+    });
+    return [
+      ...hintBlock(result.ctx.level, result.ctx.text, width, { muted: true }).lines,
+      ...hintBlock(result.cache.level, result.cache.text, width, { muted: true }).lines,
+      ...hintBlock(result.compaction.level, result.compaction.text, width, { muted: true }).lines,
+    ];
+  }
+
+  pi.registerCommand("hints", {
+    description: "Show all context, cache and compaction hints (muted, informational)",
+    handler: async (_args, ctx) => {
+      if (!ctx.hasUI) {
+        ctx.ui.notify("hints: command requires UI", "warning");
+        return;
+      }
+      const width = Math.min(Number(process.stdout.columns) || 80, 120);
+      const ctxPercent = ctx.getContextUsage?.()?.percent ?? 0;
+      const blocks = hintsBlocks(width, ctxPercent);
+      const hint = "esc close";
+      if (ctx.mode !== "tui" || !ctx.hasUI) {
+        ctx.ui.notify(blocks.join("\n"), "info");
+        return Promise.resolve();
+      }
+      const columns = Number(process.stdout.columns) || 0;
+      const wanted = windowWidth({ title: "hints", body: blocks, hint });
+      const winWidth = columns > 20 ? Math.min(wanted, columns - 2) : wanted;
+
+      return ctx.ui.custom(
+        (tui: any, theme: any, keybindings: any, done: (value?: unknown) => void) => ({
+          render() {
+            return windowFrame({ title: "hints", body: blocks, hint, width: winWidth }).map(
+              (row: any) => theme.fg("dim", row.text),
+            );
+          },
+          handleInput(data: string) {
+            if (keybindings.matches(data, "tui.select.cancel") || data === "q") done(undefined);
+          },
+          invalidate() {},
+        }),
+        {
+          overlay: true,
+          overlayOptions: { width: winWidth, anchor: "center", margin: 1 },
+          blocked: { kind: "question", message: "hints" },
+        },
       );
     },
   });
@@ -1786,10 +1900,32 @@ export default function poShellExtension(pi: ExtensionAPI) {
         Number((ctx.model as any)?.contextWindow) || Number(loadConfig(ctx.cwd)?.contextWindow) || 0;
       const tokens = messagePromptTokens(message.usage);
       if (window > 0 && tokens > 0) saveContextPressure(ctx.cwd, { tokens, window });
+      // Track per-turn hit rate for the repeated-invalidation heuristic.
+      const cacheRead = Number(message.usage.cacheRead ?? message.usage.cached) || 0;
+      const input = Number(message.usage.input) || 0;
+      const total = cacheRead + input;
+      if (total > 0) {
+        hitRateRingBuffer.push((cacheRead / total) * 100);
+      }
     } catch {
       // El ledger no debe romper el loop del agente.
     }
   });
+
+  /** Evaluate hint signals once per turn, store levels for footer rendering. */
+  function evaluateAndStoreHintLevels(ctx: any) {
+    try {
+      const usage = ctx.getContextUsage?.();
+      hintLevels = evaluateHints({
+        ctxPercent: usage?.percent ?? 0,
+        cacheStats: { cached: sessionCacheRead, input: sessionInput },
+        compactionCount: hintCompactionCount,
+        recentRates: hitRateRingBuffer.values(),
+      });
+    } catch {
+      // Hint evaluation must not block rendering.
+    }
+  }
 
   pi.on("session_before_compact", async (event, ctx) => {
     try {
@@ -1828,6 +1964,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
 
   pi.on("session_compact", async () => {
     // The checkpoint is injected on the next before_agent_start.
+    hintCompactionCount += 1;
   });
 
   pi.on("session_compact_failed", async () => {
@@ -1853,8 +1990,67 @@ export default function poShellExtension(pi: ExtensionAPI) {
           "</po_shell_directives>",
         ].join("\n")
       : "";
+
+    // Evaluate hint signals once, store levels for footer rendering.
+    evaluateAndStoreHintLevels(ctx);
+
+    // Per-signal crossing check: fire one alert at the highest-severity signal.
+    const levelOrder = ["ok", "notice", "warn", "urgent"];
+    let alertText: string | null = null;
+    let bestSignal: { level: string; text: string } | null = null;
+    try {
+      // Check each signal independently for level increase.
+      const ctxCrossed =
+        levelOrder.indexOf(hintLevels!.ctx.level) > levelOrder.indexOf(hintCtxLevel) && !hintCtxShown;
+      const cacheCrossed =
+        levelOrder.indexOf(hintLevels!.cache.level) > levelOrder.indexOf(hintCacheLevel) &&
+        !hintCacheShown;
+      const compactionCrossed =
+        hintLevels!.compaction.level !== hintCompactionLevel && !hintCompactionShown;
+
+      // Collect fired signals and pick the highest severity.
+      const crossedSignals: { level: string; text: string }[] = [];
+      if (ctxCrossed) {
+        crossedSignals.push(hintLevels!.ctx);
+        hintCtxShown = true;
+      }
+      if (cacheCrossed) {
+        crossedSignals.push(hintLevels!.cache);
+        hintCacheShown = true;
+      }
+      if (compactionCrossed) {
+        crossedSignals.push(hintLevels!.compaction);
+        hintCompactionShown = true;
+      }
+      if (crossedSignals.length > 0) {
+        // Pick the highest severity among fired signals.
+        bestSignal = crossedSignals[0];
+        for (let i = 1; i < crossedSignals.length; i++) {
+          if (levelOrder.indexOf(crossedSignals[i].level) > levelOrder.indexOf(bestSignal!.level)) {
+            bestSignal = crossedSignals[i];
+          }
+        }
+        alertText = bestSignal.text;
+      }
+
+      // Update stored levels after processing.
+      hintCtxLevel = hintLevels!.ctx.level;
+      hintCacheLevel = hintLevels!.cache.level;
+      hintCompactionLevel = hintLevels!.compaction.level;
+    } catch {
+      // Hint evaluation must never block the agent.
+    }
+
     const parts = [content, directiveBlock, pendingCheckpoint].filter(Boolean);
     pendingCheckpoint = "";
+    if (alertText) {
+      pi.sendMessage({
+        customType: "po-shell-hint",
+        content: alertText,
+        display: true,
+        details: { level: bestSignal!.level },
+      });
+    }
     if (!parts.length) return undefined;
     return {
       message: {

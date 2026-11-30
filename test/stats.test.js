@@ -8,6 +8,14 @@ import {
   formatTokensShort,
   sessionMetrics,
   statsLines,
+  evaluateHints,
+  hitRateRing,
+  CTX_OK,
+  CTX_NOTICE,
+  CTX_WARN,
+  CACHE_WARN,
+  COMPACTION_WARN,
+  COMPACTION_URGENT,
 } from "../src/stats.js";
 
 test("formatTokensShort switches unit by magnitude", () => {
@@ -142,4 +150,149 @@ test("planLines says why it has no numbers", () => {
     "plan     unavailable (no Nan credentials)",
   ]);
   assert.deepEqual(planLines(null), ["plan     unavailable (unknown)"]);
+});
+
+/* ---------------------------- thresholds ---------------------------- */
+
+test("thresholds export correct values", () => {
+  assert.equal(CTX_OK, 30);
+  assert.equal(CTX_NOTICE, 50);
+  assert.equal(CTX_WARN, 70);
+  assert.equal(CACHE_WARN, 90);
+  assert.equal(COMPACTION_WARN, 3);
+  assert.equal(COMPACTION_URGENT, 5);
+});
+
+/* ---------------------------- evaluateHints ---------------------------- */
+
+test("evaluateHints returns ok for all signals when nothing is wrong", () => {
+  const result = evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 });
+  assert.equal(result.ctx.level, "ok");
+  assert.equal(result.ctx.text, "nothing to do");
+  assert.equal(result.cache.level, "ok");
+  assert.equal(result.cache.text, "nothing to do");
+  assert.equal(result.compaction.level, "ok");
+  assert.equal(result.compaction.text, "nothing to do");
+});
+
+test("evaluateHints context: green below 30%, blue 30-50, yellow 50-70, red >=70", () => {
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).ctx.level, "ok");
+  assert.equal(evaluateHints({ ctxPercent: 29, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).ctx.level, "ok");
+  assert.equal(evaluateHints({ ctxPercent: 30, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).ctx.level, "notice");
+  assert.equal(evaluateHints({ ctxPercent: 49, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).ctx.level, "notice");
+  assert.equal(evaluateHints({ ctxPercent: 50, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).ctx.level, "warn");
+  assert.equal(evaluateHints({ ctxPercent: 69, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).ctx.level, "warn");
+  assert.equal(evaluateHints({ ctxPercent: 70, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).ctx.level, "urgent");
+  assert.equal(evaluateHints({ ctxPercent: 100, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).ctx.level, "urgent");
+});
+
+test("evaluateHints cache: ok when fully cached or no data", () => {
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).cache.level, "ok");
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 100, input: 0 }, compactionCount: 0 }).cache.level, "ok");
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 100, input: 1 }, compactionCount: 0 }).cache.level, "ok");
+});
+
+test("evaluateHints cache: warn when below 90% with 3+ stable turns", () => {
+  const result = evaluateHints({
+    ctxPercent: 0,
+    cacheStats: { cached: 80, input: 20 },
+    compactionCount: 0,
+    recentRates: [95, 92, 85],
+  });
+  assert.equal(result.cache.level, "warn");
+  assert.ok(result.cache.text.includes("90%"));
+  assert.ok(result.cache.text.includes("invalidating"));
+});
+
+test("evaluateHints cache: ok below 90% with fewer than 3 turns", () => {
+  const result = evaluateHints({
+    ctxPercent: 0,
+    cacheStats: { cached: 80, input: 20 },
+    compactionCount: 0,
+    recentRates: [],
+  });
+  assert.equal(result.cache.level, "ok");
+});
+
+test("evaluateHints cache: urgent when >=2 of recentRates below 80", () => {
+  const result = evaluateHints({
+    ctxPercent: 0,
+    cacheStats: { cached: 70, input: 30 },
+    compactionCount: 0,
+    recentRates: [85, 70, 60],
+  });
+  assert.equal(result.cache.level, "urgent");
+  assert.ok(result.cache.text.includes("repeated invalidation"));
+});
+
+test("evaluateHints cache: cold cache recovering", () => {
+  const result = evaluateHints({
+    ctxPercent: 0,
+    cacheStats: { cached: 2, input: 100 },
+    compactionCount: 0,
+    recentRates: [95, 90, 88, 85, 70],
+  });
+  assert.equal(result.cache.level, "ok");
+  assert.ok(result.cache.text.includes("cold cache"));
+  assert.ok(result.cache.text.includes("recovering"));
+});
+
+test("evaluateHints cache: ok when 0 recentRates with low hit rate", () => {
+  const result = evaluateHints({
+    ctxPercent: 0,
+    cacheStats: { cached: 10, input: 90 },
+    compactionCount: 0,
+    recentRates: [],
+  });
+  assert.equal(result.cache.level, "ok");
+});
+
+test("evaluateHints cache: ok when 100% (no input)", () => {
+  const result = evaluateHints({ ctxPercent: 0, cacheStats: { cached: 1000, input: 0 }, compactionCount: 0 });
+  assert.equal(result.cache.level, "ok");
+});
+
+test("evaluateHints compaction: ok below 3, warn 3-4, urgent >=5", () => {
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 0 }).compaction.level, "ok");
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 2 }).compaction.level, "ok");
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 3 }).compaction.level, "warn");
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 4 }).compaction.level, "warn");
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 5 }).compaction.level, "urgent");
+  assert.equal(evaluateHints({ ctxPercent: 0, cacheStats: { cached: 0, input: 0 }, compactionCount: 10 }).compaction.level, "urgent");
+});
+
+test("evaluateHints returns all three signals at once", () => {
+  const result = evaluateHints({
+    ctxPercent: 65,
+    cacheStats: { cached: 40, input: 60 },
+    compactionCount: 3,
+    recentRates: [95, 92, 85],
+  });
+  assert.equal(result.ctx.level, "warn");
+  assert.equal(result.cache.level, "warn");
+  assert.equal(result.compaction.level, "warn");
+  assert.ok(result.ctx.text.includes("50%"));
+  assert.ok(result.cache.text.includes("invalidating"));
+  assert.ok(result.compaction.text.includes("3"));
+});
+
+/* ---------------------------- hitRateRing ---------------------------- */
+
+test("hitRateRing tracks last N rates", () => {
+  const ring = hitRateRing(3);
+  ring.push(95);
+  ring.push(80);
+  ring.push(10);
+  assert.deepEqual(ring.values(), [95, 80, 10]);
+  // Evicts oldest when capacity reached.
+  ring.push(50);
+  assert.deepEqual(ring.values(), [80, 10, 50]);
+});
+
+test("hitRateRing handles zero and null gracefully", () => {
+  const ring = hitRateRing(3);
+  ring.push(0);
+  ring.push(null);
+  ring.push(undefined);
+  assert.deepEqual(ring.values(), [0, 0, 0]);
 });

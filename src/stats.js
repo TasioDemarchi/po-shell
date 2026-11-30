@@ -104,6 +104,104 @@ export function planLines(usage, options = {}) {
 
   return lines;
 }
+/* ---------------------------- thresholds ---------------------------- */
+
+/** Context pressure thresholds. */
+export const CTX_OK = 30;
+export const CTX_NOTICE = 50;
+export const CTX_WARN = 70;
+
+/** Cache hit ratio warning threshold (per cent). */
+export const CACHE_WARN = 90;
+
+/** Compaction thresholds. */
+export const COMPACTION_WARN = 3;
+export const COMPACTION_URGENT = 5;
+
+
+
+/** Ring buffer of per-turn hit rates for the repeated-invalidation heuristic. */
+export function hitRateRing(capacity = 5) {
+  const rates = [];
+  return {
+    push(rate) {
+      const n = Number(rate);
+      rates.push(Number.isFinite(n) ? n : 0);
+      if (rates.length > capacity) rates.shift();
+    },
+    values() {
+      return rates.slice();
+    },
+  };
+}
+
+/* ---------------------------- evaluateHints ---------------------------- */
+
+/**
+ * Evaluate context, cache and compaction signals into per-signal levels
+ * (ok / notice / warn / urgent) with copy text.
+ *
+ * @param {object} params
+ * @param {number} params.ctxPercent      – context pressure 0–100
+ * @param {object} params.cacheStats      – { cached: number, input: number }
+ * @param {number} params.compactionCount – how many times the session has compacted
+ * @returns {{ ctx: { level, text }, cache: { level, text }, compaction: { level, text } }}
+ */
+export function evaluateHints({ ctxPercent, cacheStats, compactionCount, recentRates }) {
+  const ctx = evaluateContext(ctxPercent);
+  const cache = evaluateCache(cacheStats, recentRates);
+  const compaction = evaluateCompaction(compactionCount);
+  return { ctx, cache, compaction };
+}
+
+function evaluateContext(percent) {
+  const p = Number(percent) || 0;
+  if (p < CTX_OK) return { level: "ok", text: "nothing to do" };
+  if (p < CTX_NOTICE) return { level: "notice", text: "30% · context building · watch" };
+  if (p < CTX_WARN) return { level: "warn", text: "50% · compact at the next break · run /compact" };
+  return { level: "urgent", text: "70% · compact now · run /compact" };
+}
+
+function evaluateCache({ cached, input }, recentRates = []) {
+  const cachedN = Number(cached) || 0;
+  const inputN = Number(input) || 0;
+  const total = cachedN + inputN;
+  if (total <= 0) return { level: "ok", text: "nothing to do" };
+
+  const hitRate = (cachedN / total) * 100;
+  const latest = hitRate;
+
+  // Repeated invalidation: >=2 of recentRates below 80 → urgent.
+  if (recentRates.length >= 2) {
+    const below80 = recentRates.filter((r) => r < 80).length;
+    if (below80 >= 2) return { level: "urgent", text: "repeated invalidation · invalidate cache" };
+  }
+
+  // Cold cache: latest < 5 with previous points high → ok 'cold cache · recovering'.
+  if (latest < 5) {
+    if (recentRates.length === 0) return { level: "ok", text: "cold cache · recovering" };
+    // Most previous rates were high (> 80) → cold cache, not repeated invalidation.
+    const prevHigh = recentRates.filter((r) => r > 80).length;
+    if (prevHigh > recentRates.length / 2)
+      return { level: "ok", text: "cold cache · recovering" };
+  }
+
+  // Fully cached is fine (maybe slow generation, not a cache problem).
+  if (hitRate >= CACHE_WARN) return { level: "ok", text: "nothing to do" };
+
+  // Below 90% with 3+ stable turns: the prefix is invalidating.
+  if (recentRates.length >= 3) return { level: "warn", text: "90% · prefix invalidating · check changes" };
+
+  return { level: "ok", text: "nothing to do" };
+}
+
+function evaluateCompaction(count) {
+  const n = Number(count) || 0;
+  if (n < COMPACTION_WARN) return { level: "ok", text: "nothing to do" };
+  if (n < COMPACTION_URGENT) return { level: "warn", text: "3 compactions · quality degrades · close the topic" };
+  return { level: "urgent", text: "5 compactions · new session · decisions, not history" };
+}
+
 /** Cache reads over everything the prompt was paid for, as a percentage. */
 export function cacheHit(tokens = {}) {
   const cached = Number(tokens.cached) || 0;

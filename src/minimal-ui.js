@@ -1036,7 +1036,83 @@ export function panelRowChildren(children) {
   return parts.join("     ");
 }
 
-/** `✓ 185/185 · review mwvis2b5 · 8 files uncommitted`. */
+/* ---------------------------- hintBlock ---------------------------- */
+
+/** Severity icon per level (used in muted blocks). */
+const HINT_ICONS = {
+  ok: "✓",
+  notice: "ℹ",
+  warn: "⚠",
+  urgent: "⚠",
+};
+
+/** Theme role per level (maps signal levels to Pi theme colors). */
+const HINT_ROLES = {
+  ok: "success",
+  notice: "accent",
+  warn: "warning",
+  urgent: "error",
+};
+
+/**
+ * A plain hint block: two horizontal rules and centered text, no role prefix.
+ *
+ * The extension applies `theme.fg(role, line)` per line itself.
+ *
+ * `muted` puts a severity icon in front of the body text so the whole block
+ * can be dimmed together.  Non-muted alerts only show an icon for warn/urgent.
+ *
+ * Every rendered line is exactly `width` terminal columns (verified by
+ * `textWidth` in tests).
+ *
+ * @param {string} level – ok | notice | warn | urgent
+ * @param {string} text  – message body
+ * @param {number} width – total terminal width for each line
+ * @param {object} [options]
+ * @param {boolean} [options.muted=false] – dim version for /hints
+ * @returns {{ level: string, muted: boolean, lines: string[], text: string }}
+ */
+export function hintBlock(level, text, width, options = {}) {
+  const muted = options.muted === true;
+  const icon = HINT_ICONS[level] ?? "?";
+  const textStr = String(text ?? "").trim();
+
+  // Icon prefix: muted always shows the severity icon; non-muted only for
+  // warn/urgent (the alert path).  ok/notice get no prefix when non-muted.
+  let iconPrefix = "";
+  if (muted) {
+    iconPrefix = `${icon} `;
+  } else if (level === "warn" || level === "urgent") {
+    iconPrefix = `${icon} `;
+  }
+
+  let visible = `${iconPrefix}${textStr}`;
+  // Clip so the body never exceeds `width` columns.
+  if (textWidth(visible) > width) {
+    let trimmed = "";
+    for (const ch of visible) {
+      if (textWidth(`${trimmed}${ch}`) >= width - 1) break;
+      trimmed += ch;
+    }
+    visible = `${trimmed}…`;
+  }
+  // Center the visible text (icon + body) within the full width.
+  const pad = Math.max(0, Math.floor((width - textWidth(visible)) / 2));
+  const centerText = `${" ".repeat(pad)}${visible}${" ".repeat(Math.max(0, width - pad - textWidth(visible)))}`;
+
+  // Top and bottom rules are plain ─ lines — no role prefix.
+  // The extension applies theme.fg(role, line) per line itself.
+  const lineTop = width > 0 ? "─".repeat(width) : "";
+  const lineBody = width > 0 ? centerText.padEnd(width) : "";
+  const lineBottom = width > 0 ? "─".repeat(width) : "";
+
+  return {
+    level,
+    muted,
+    lines: [lineTop, lineBody, lineBottom],
+    text: [lineTop, lineBody, lineBottom].join("\n"),
+  };
+}
 export function panelRowEvidence(state = {}) {
   const bits = [];
   const checks = state.checks;

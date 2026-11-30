@@ -19,6 +19,7 @@ import {
   formatResult,
   gitLabel,
   homePath,
+  hintBlock,
   ISOLATION_MIN_REASON,
   ISOLATION_PROTECTS,
   isolationPrompt,
@@ -1140,4 +1141,104 @@ test("frameBodyMax falls back to default on invalid values", () => {
   assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "abc" }), 100);
   assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "3.14" }), 4, "3 truncated then clamped to min 4");
   assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "  " }), 100);
+});
+
+/* ---------------------------- hintBlock ---------------------------- */
+
+test("hintBlock draws a block with correct width", () => {
+  const block = hintBlock("ok", "nothing to do", 40);
+  // Every line is exactly `width` columns.
+  for (const line of block.lines) {
+    assert.equal(textWidth(line), 40, "line is exactly 40 columns");
+  }
+  assert.equal(block.lines.length, 3, "three lines: rule, text, rule");
+  // text is the joined version; top/bottom are rule lines with role prefix.
+  assert.ok(block.text.includes("nothing to do"));
+  // Top line is a rule (has dashes).
+  assert.ok(block.lines[0].includes("─"), "top line is a rule");
+  assert.ok(block.lines[2].includes("─"), "bottom line is a rule");
+});
+
+test("hintBlock centers the text between horizontal rules", () => {
+  const width = 40;
+  const block = hintBlock("ok", "centered text", width);
+  const bodyLine = block.lines[1];
+  assert.ok(bodyLine.includes("centered text"));
+  // Top and bottom are plain horizontal rules — no role prefix.
+  assert.ok(bodyLine !== block.lines[0] && bodyLine !== block.lines[2]);
+  assert.ok(block.lines[0].startsWith("─"), "top line is a rule");
+  assert.ok(block.lines[2].startsWith("─"), "bottom line is a rule");
+});
+
+test("hintBlock severity icon per level", () => {
+  // Muted blocks show severity icons for all levels.
+  const mutedOk = hintBlock("ok", "nothing to do", 30, { muted: true });
+  assert.ok(mutedOk.lines[1].includes("✓"), "muted ok has checkmark");
+  const mutedNotice = hintBlock("notice", "breathing room", 30, { muted: true });
+  assert.ok(mutedNotice.lines[1].includes("ℹ"), "muted notice has info");
+  const mutedWarn = hintBlock("warn", "compact soon", 30, { muted: true });
+  assert.ok(mutedWarn.lines[1].includes("⚠"), "muted warn has warning");
+  const mutedUrgent = hintBlock("urgent", "compact now", 30, { muted: true });
+  assert.ok(mutedUrgent.lines[1].includes("⚠"), "muted urgent has warning");
+  // Non-muted blocks only show ⚠ for warn/urgent.
+  const nonMutedWarn = hintBlock("warn", "compact soon", 30, { muted: false });
+  assert.ok(nonMutedWarn.lines[1].includes("⚠"), "non-muted warn has warning");
+  const nonMutedUrgent = hintBlock("urgent", "compact now", 30, { muted: false });
+  assert.ok(nonMutedUrgent.lines[1].includes("⚠"), "non-muted urgent has warning");
+  const nonMutedOk = hintBlock("ok", "nothing to do", 30, { muted: false });
+  assert.ok(!nonMutedOk.lines[1].includes("✓"), "non-muted ok has no icon prefix");
+});
+
+test("hintBlock muted variant is dimmer", () => {
+  const muted = hintBlock("warn", "muted warning", 30, { muted: true });
+  assert.equal(muted.muted, true);
+  const bright = hintBlock("warn", "muted warning", 30, { muted: false });
+  assert.equal(bright.muted, false);
+  // Both muted and bright rules are plain dashes — no role prefix.
+  // The extension applies theme.fg(role, line) per line itself.
+  assert.ok(muted.lines[0].startsWith("─"), "muted top rule is plain dashes");
+  assert.ok(muted.lines[2].startsWith("─"), "muted bottom rule is plain dashes");
+  assert.ok(bright.lines[0].startsWith("─"), "bright top rule is plain dashes");
+  assert.ok(bright.lines[2].startsWith("─"), "bright bottom rule is plain dashes");
+  // Both have the icon in body.
+  assert.ok(muted.lines[1].includes("⚠"), "muted includes warn icon");
+  assert.ok(bright.lines[1].includes("⚠"), "bright includes warn icon");
+});
+
+test("hintBlock handles wide text with clipping", () => {
+  const wide = hintBlock("ok", "x".repeat(50), 40);
+  assert.ok(wide.lines.length > 0, "renders even with very long text");
+  assert.equal(textWidth(wide.lines[0]), 40, "top line stays at width");
+  assert.equal(textWidth(wide.lines[1]), 40, "body line stays at width");
+  assert.equal(textWidth(wide.lines[2]), 40, "bottom line stays at width");
+});
+
+test("hintBlock handles minimum width", () => {
+  const narrow = hintBlock("ok", "ok", 10);
+  assert.ok(narrow.lines.length > 0, "renders at minimum width");
+  for (const line of narrow.lines) {
+    assert.equal(textWidth(line), 10, `line at width 10: "${line}"`);
+  }
+});
+
+test("hintBlock returns level and muted in shape", () => {
+  const ok = hintBlock("ok", "msg", 30);
+  assert.equal(ok.level, "ok");
+  assert.equal(ok.muted, false);
+  const warn = hintBlock("warn", "msg", 30, { muted: true });
+  assert.equal(warn.level, "warn");
+  assert.equal(warn.muted, true);
+});
+
+test("hintBlock each line is exactly width via textWidth", () => {
+  for (const width of [20, 40, 60, 80]) {
+    const block = hintBlock("warn", "check", width);
+    for (let i = 0; i < block.lines.length; i++) {
+      assert.equal(
+        textWidth(block.lines[i]),
+        width,
+        `line ${i} at width ${width} is ${textWidth(block.lines[i])}`,
+      );
+    }
+  }
 });
