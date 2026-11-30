@@ -31,14 +31,14 @@ la terminal deja de ser lenta al escribir y scrollear. Tres palancas:
 - El componente usa `context.lastComponent`: si la clave coincide, devuelve el mismo render sin
   recomputar; `invalidate()` limpia. Capturas por `{ cwd, width, frame-object-identity, expanded }`.
 
-### B (techo + `/output`)
+### B (techo + `/output`) (D1: la ventana completa vive en `/output`, no en el transcript)
 
 - `FRAME_BODY_MAX = 100` por defecto, sobreescrito con `PO_SHELL_FRAME_BODY_MAX` (4..1000).
 - La línea de overflow sigue: `… +N lines`. Lo que Corta la B es `/output`: overlay con lista de
   los últimos 20 resultados (tool · primera línea · tamaño), enter abre un segundo overlay con el
   texto completo en `ScrollView`; esc cierra. Nada entra al transcript, nada al contexto del modelo.
 
-### C (50 recientes)
+### C (50 recientes) (D2)
 
 - Registro de primera aparición de cada `toolCallId` en el render (map con secuencia incremental,
   podado a las últimas ~500 entradas); el orden de primer render es el orden del transcript.
