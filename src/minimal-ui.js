@@ -833,6 +833,16 @@ export function contextLabel(percent) {
   return `ctx ${Math.round(value)}%`;
 }
 
+/** `cache 99%` on a full row, `99%` when space is tight (compact). `null` when there is no data. */
+export function cacheLabel(hitRate, options = {}) {
+  if (hitRate === null || hitRate === undefined || !Number.isFinite(hitRate)) return null;
+  const value = Math.min(100, Math.max(0, Number(hitRate)));
+  const compact = options.compact;
+  // One decimal when it is significant (e.g. 99.5%); whole numbers round.
+  const body = value >= 100 ? "100%" : Math.round(value) === value ? `${value}%` : `${value.toFixed(1)}%`;
+  return compact ? body : `cache ${body}`;
+}
+
 /** `deepseek-v4-flash · low`, or just the model without a thinking level. */
 export function modelLabel(model, thinking) {
   const name = oneLine(model, 40);

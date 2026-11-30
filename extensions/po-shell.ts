@@ -12,6 +12,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { Container, Text } from "@earendil-works/pi-tui";
 import {
+  cacheLabel,
   contextLabel,
   creditLabel,
   dirtyCount,
@@ -39,7 +40,7 @@ import { memoryAction, taskAction } from "../src/tool-defaults.js";
 import { PACKAGE_ROOT } from "../src/shell.js";
 import { mutatingCommand } from "../src/policy.js";
 import { semanticConfig } from "../src/semantic.js";
-import { planLines, sessionMetrics, statsLines } from "../src/stats.js";
+import { cacheHit, planLines, sessionMetrics, statsLines } from "../src/stats.js";
 import { windowFrame, windowWidth } from "../src/window.js";
 import { askOptions, isFollowUp } from "../src/decisions.js";
 import { looksUnfilled } from "../src/scaffold.js";
@@ -154,6 +155,9 @@ export default function poShellExtension(pi: ExtensionAPI) {
   // need `session_id` on cost_events, which is phase 2 of the design.
   let sessionCredits = 0;
   let sessionCreditsKnown = true;
+  // Session prompt-cache aggregation for the footer hit-rate label.
+  let sessionCacheRead = 0;
+  let sessionInput = 0;
 
   const GIT_TTL_MS = 2000;
   const TASK_TTL_MS = 1000;
@@ -340,6 +344,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
         const git = gitState(ctx.cwd, footerData?.getGitBranch?.() ?? "");
         const usage = ctx.getContextUsage?.();
         const model = (ctx.model as any)?.id ?? (ctx.model as any)?.name ?? "";
+        const hitRate = cacheHit({ cached: sessionCacheRead, input: sessionInput });
         const parts = {
           left: [
             { text: homePath(ctx.cwd), compact: path.basename(ctx.cwd) },
@@ -348,6 +353,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
           ],
           right: [
             { text: creditLabel(sessionCredits, { known: sessionCreditsKnown }), keep: true },
+            { text: cacheLabel(hitRate) ?? "", compact: cacheLabel(hitRate, { compact: true }) ?? "", keep: true },
             { text: contextLabel(usage?.percent), keep: true },
             { text: modelLabel(model, ctx.thinkingLevel), compact: shortModel(model) },
           ],
@@ -1612,6 +1618,9 @@ export default function poShellExtension(pi: ExtensionAPI) {
         taskTitle: task?.title ?? null,
       });
       addSessionCredits(recorded);
+      // Aggregate cached/input tokens for the footer cache-hit label.
+      sessionCacheRead += Number(message.usage.cacheRead ?? message.usage.cached) || 0;
+      sessionInput += Number(message.usage.input) || 0;
       // Context pressure is measured from the prompt the provider just saw, and
       // the window comes from the active model: a hardcoded size would lie for
       // every model with a different one.

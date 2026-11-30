@@ -5,6 +5,7 @@ import {
   FRAME_BODY_MAX,
   FRAME_HINT,
   TOOL_STYLE,
+  cacheLabel,
   contextLabel,
   creditLabel,
   dirtyCount,
@@ -456,6 +457,22 @@ test("contextLabel says ctx ? when Pi has no estimate", () => {
   assert.equal(contextLabel(0), "ctx 0%");
   assert.equal(contextLabel(null), "ctx ?");
   assert.equal(contextLabel(undefined), "ctx ?");
+});
+
+test("cacheLabel formats the hit rate with English chrome", () => {
+  assert.equal(cacheLabel(99), "cache 99%");
+  assert.equal(cacheLabel(99.5), "cache 99.5%");
+  assert.equal(cacheLabel(98.5), "cache 98.5%");
+  assert.equal(cacheLabel(50), "cache 50%");
+  assert.equal(cacheLabel(100), "cache 100%");
+  assert.equal(cacheLabel(0), "cache 0%");
+  // Compact form: just the percentage.
+  assert.equal(cacheLabel(99, { compact: true }), "99%");
+  assert.equal(cacheLabel(99.5, { compact: true }), "99.5%");
+  // Null/undefined/NaN returns null so the block is omitted.
+  assert.equal(cacheLabel(null), null);
+  assert.equal(cacheLabel(undefined), null);
+  assert.equal(cacheLabel(NaN), null);
 });
 
 test("modelLabel keeps the model and the thinking level", () => {
