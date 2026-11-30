@@ -475,7 +475,26 @@ export const DELEGATE_RUNNING = "running…";
 /** The collapsed body never grows past three lines: the rest is a count. */
 export const FRAME_BODY_LINES = 3;
 /** The expanded body's ceiling: past this a dump would freeze the TUI. */
-export const FRAME_BODY_MAX = 400;
+/** Default value when PO_SHELL_FRAME_BODY_MAX is absent, invalid or out of range. */
+export const FRAME_BODY_MAX = 100;
+/** Minimum and maximum allowed values for PO_SHELL_FRAME_BODY_MAX. */
+const FRAME_BODY_MIN = 4;
+const FRAME_BODY_MAX_LIMIT = 1000;
+
+/**
+ * Read the expanded-body ceiling from PO_SHELL_FRAME_BODY_MAX, parse it
+ * robustly (NaN / non-numeric → default; below/above → clamp) and clamp to
+ * 4..1000.  `env` defaults to `process.env` so callers can inject it in tests.
+ */
+export function frameBodyMax(env = process.env) {
+  const raw = env.PO_SHELL_FRAME_BODY_MAX;
+  if (!raw) return FRAME_BODY_MAX;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return FRAME_BODY_MAX;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) return FRAME_BODY_MAX;
+  return Math.max(FRAME_BODY_MIN, Math.min(FRAME_BODY_MAX_LIMIT, Math.trunc(n)));
+}
 /** Source lines a collapsed edit body reads before it stops scraping its hunks. */
 const FRAME_EDIT_SOURCE = 6;
 
@@ -655,7 +674,7 @@ function bodySource(name, args, result, options) {
 
   if (name === "edit") {
     const source = [];
-    const scrape = expanded ? FRAME_BODY_MAX : FRAME_EDIT_SOURCE;
+    const scrape = expanded ? frameBodyMax() : FRAME_EDIT_SOURCE;
     for (const edit of Array.isArray(args.edits) ? args.edits : []) {
       for (const [prefix, value] of [
         ["-", edit?.oldText],
@@ -670,7 +689,7 @@ function bodySource(name, args, result, options) {
       if (source.length >= scrape) break;
     }
     const { added, removed } = editStats(args.edits);
-    const body = source.slice(0, expanded ? FRAME_BODY_MAX : FRAME_BODY_LINES);
+    const body = source.slice(0, expanded ? frameBodyMax() : FRAME_BODY_LINES);
     // The totals are the whole change, not the slice that fit in the frame.
     return { lines: body, overflow: Math.max(0, added + removed - body.length) };
   }
@@ -692,7 +711,7 @@ function bodySource(name, args, result, options) {
   }
 
   if (expanded) {
-    const body = lines.slice(0, FRAME_BODY_MAX);
+    const body = lines.slice(0, frameBodyMax());
     return { lines: body, overflow: Math.max(0, lines.length - body.length) };
   }
 

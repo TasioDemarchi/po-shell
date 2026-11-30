@@ -11,6 +11,7 @@ import {
   creditLabel,
   dirtyCount,
   editStats,
+  frameBodyMax,
   footerLine,
   formatCall,
   formatFrame,
@@ -1107,4 +1108,36 @@ test("createRecencyGate: recent() false for never-noted IDs", () => {
   gate.note("id-a");
   assert.equal(gate.recent("id-b"), false);
   assert.equal(gate.recent(""), false);
+});
+
+/* -------------------------- frameBodyMax -------------------------- */
+
+test("frameBodyMax returns the default (100) when env is absent or empty", () => {
+  assert.equal(frameBodyMax({}), 100);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "" }), 100);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: undefined }), 100);
+});
+
+test("frameBodyMax parses a valid integer within range", () => {
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "600" }), 600);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "10" }), 10);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "4" }), 4);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "1000" }), 1000);
+});
+
+test("frameBodyMax clamps below minimum to 4", () => {
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "2" }), 4);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "0" }), 4);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "-10" }), 4);
+});
+
+test("frameBodyMax clamps above maximum to 1000", () => {
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "2000" }), 1000);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "99999" }), 1000);
+});
+
+test("frameBodyMax falls back to default on invalid values", () => {
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "abc" }), 100);
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "3.14" }), 4, "3 truncated then clamped to min 4");
+  assert.equal(frameBodyMax({ PO_SHELL_FRAME_BODY_MAX: "  " }), 100);
 });

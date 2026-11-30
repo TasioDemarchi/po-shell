@@ -30,6 +30,7 @@ import {
   shouldShowPanel,
   shortModel,
   taskLabel,
+  textWidth,
 } from "../src/minimal-ui.js";
 import { applyUiMode, panelMode, setPanelMode, uiMode } from "../src/ui.js";
 import { activeDirectives, getContext, searchContext } from "../src/context.js";
@@ -692,6 +693,88 @@ export default function poShellExtension(pi: ExtensionAPI) {
           title: "usage",
           body: lines.length ? lines : ["(nothing recorded yet)"],
         });
+      } catch (error) {
+        ctx.ui.notify(String((error as Error).message), "warning");
+      }
+    },
+  });
+
+  /** Last-20 tool results from Pi's session, for `/output`. */
+  function lastToolResults(ctx: any) {
+    const entries = ctx.sessionManager?.getEntries?.() ?? [];
+    const results: { name: string; text: string; nlines: number }[] = [];
+    for (let i = entries.length - 1; i >= 0 && results.length < 20; i--) {
+      const entry = entries[i];
+      if (entry?.type !== "message") continue;
+      const msg = entry.message;
+      if (msg?.role !== "toolResult") continue;
+      const content = msg.content as any[] | undefined;
+      if (!Array.isArray(content)) continue;
+      const text = content
+        .filter((p) => p?.type === "text" && typeof p.text === "string")
+        .map((p) => p.text)
+        .join("\n")
+        .trim();
+      if (!text) continue;
+      const name = String(msg.toolName ?? "");
+      const nlines = text.split("\n").length;
+      results.push({ name, text, nlines });
+    }
+    // Reverse so the oldest of the last-20 appears first in the list.
+    results.reverse();
+    return results;
+  }
+
+  pi.registerCommand("output", {
+    description: "List last 20 tool results and view the full text of one (overlay, not transcript)",
+    handler: async (_args, ctx) => {
+      const cwd = ctx.cwd;
+      if (!isInitialized(cwd)) {
+        ctx.ui.notify("po-shell is not initialized. Run: po-shell init", "warning");
+        return;
+      }
+      try {
+        const results = lastToolResults(ctx);
+        if (!results.length) {
+          ctx.ui.notify("output: no tool results yet", "info");
+          return;
+        }
+
+        // Build selection options: tool · first line · N lines (label cut to ~80 cols).
+        const options = results.map((r) => {
+          const firstLine = r.text.split("\n")[0] ?? "";
+          const shortFirst = oneLine(firstLine, 80);
+          return `${r.name} · ${shortFirst} · ${r.nlines} lines`;
+        });
+
+        const title = `Tool output · ${results.length} result${results.length === 1 ? "" : "s"}`;
+        const choice = await ctx.ui.select(title, options);
+        if (!choice) return; // user cancelled
+
+        // Find the matching result to display its full text.
+        const match = results.find(
+          (r) => { const fl = r.text.split("\n")[0] ?? ""; return `${r.name} · ${oneLine(fl, 80)} · ${r.nlines} lines` === choice; },
+        );
+        if (match) {
+          // Wrap long lines to fit the window's inner width.
+          const wrapped = String(match.text).split("\n").map((line) => {
+            if (textWidth(line) <= 92) return line;
+            // Greedy wrap at word boundaries, or slice mid-word.
+            const parts: string[] = [];
+            let buf = "";
+            for (const word of line.split(" ")) {
+              if (buf && textWidth(`${buf} ${word}`) > 92) {
+                parts.push(buf);
+                buf = word;
+              } else {
+                buf = buf ? `${buf} ${word}` : word;
+              }
+            }
+            if (buf) parts.push(buf);
+            return parts.join("\n");
+          });
+          await openWindow(ctx, { title: "output", body: wrapped });
+        }
       } catch (error) {
         ctx.ui.notify(String((error as Error).message), "warning");
       }
