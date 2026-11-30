@@ -8,6 +8,50 @@
 import path from "node:path";
 
 /**
+ * Recency gate: tracks the N most recent IDs for a boolean check.
+ *
+ * Returns an object with `note(id)` and `recent(id)`.
+ * - `note(id)` assigns an incremental sequence to the first visit only;
+ *   when the map reaches `pruneAfter` entries, the oldest is evicted.
+ * - `recent(id)` returns true if `id`'s sequence is among the last
+ *   `capacity` noteads.
+ *
+ * @param {number} capacity – how many of the latest to treat as "recent" (default 50)
+ * @param {number} pruneAfter – evict the oldest once the map grows this large (default 500)
+ * @returns {{ note(id: string): void, recent(id: string): boolean }}
+ */
+export function createRecencyGate(capacity = 50, pruneAfter = 500) {
+  const seen = new Map(); // id → sequence (incremental)
+  let nextSeq = 1;
+
+  return {
+    /** Assign a sequence to a new id; prune when the map hits the limit. */
+    note(id) {
+      if (seen.has(id)) return;
+      if (seen.size >= pruneAfter) {
+        // Evict the oldest (lowest sequence)
+        let oldestSeq = Infinity;
+        let oldestId = null;
+        for (const [key, seq] of seen) {
+          if (seq < oldestSeq) {
+            oldestSeq = seq;
+            oldestId = key;
+          }
+        }
+        if (oldestId !== null) seen.delete(oldestId);
+      }
+      seen.set(id, nextSeq++);
+    },
+    /** True if the id's sequence is among the last `capacity` noteads. */
+    recent(id) {
+      const seq = seen.get(id);
+      if (seq === undefined) return false;
+      return seq >= nextSeq - capacity;
+    },
+  };
+}
+
+/**
  * Marker, tone and label per tool. Tones are pi theme color names.
  *
  * The label is the word that says what happened; the marker is a one-cell ASCII

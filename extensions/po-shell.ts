@@ -14,6 +14,7 @@ import { Container, Text } from "@earendil-works/pi-tui";
 import {
   cacheLabel,
   contextLabel,
+  createRecencyGate,
   creditLabel,
   dirtyCount,
   footerLine,
@@ -218,6 +219,64 @@ export default function poShellExtension(pi: ExtensionAPI) {
   // truth across rapid re-renders while the approval dialog blocks.
   const APPROVE_PLAN_TTL_MS = 1000;
   let approvePlanCache: { cwd: string; id: string; at: number; summary: string } | null = null;
+
+  // ---- Frame cache (U1) & recency gate (U2) ----
+
+  /** Frame cache: key → lines. `invalidate()` clears it. */
+  let frameCacheInvalidated = false;
+  const frameCache = new Map<string, string[]>();
+
+  /**
+   * Build a frame component with content-based caching.
+   *
+   * The caller supplies a key that uniquely identifies the content being built
+   * (tool name, args, result, expanded, cwd, theme ref). When the key matches
+   * a cached entry the lines are returned without re-computing, so Pi's diff
+   * can reuse the same reference.  `invalidate()` forces a re-compute on the
+   * next render.
+   */
+  function frameComponent(build: (width: number) => string[], key: string | (() => string)) {
+    return {
+      _fc: key,
+      render(width: number, context?: any): string[] {
+        if (frameCacheInvalidated) {
+          frameCache.clear();
+          frameCacheInvalidated = false;
+        }
+
+        const effectiveKey = typeof key === "function" ? key() : key;
+        const cached = frameCache.get(effectiveKey);
+
+        // If Pi passes back our own component with matching key, use the cache.
+        if (context?.lastComponent && context.lastComponent._fc === effectiveKey) {
+          if (cached) return cached;
+        }
+
+        if (cached) return cached;
+
+        const lines = build(Math.min(Math.trunc(Number(width)) || 80, 140));
+        frameCache.set(effectiveKey, lines);
+        return lines;
+      },
+      invalidate() {
+        frameCacheInvalidated = true;
+      },
+    };
+  }
+
+  /**
+   * Derive a stable key for the recency gate when toolCallId is absent.
+   */
+  function stableKey(toolName: string, args: any): string {
+    try {
+      return `${toolName}:${JSON.stringify(args).slice(0, 200)}`;
+    } catch {
+      return `${toolName}:${String(args)}`;
+    }
+  }
+
+  /** One recency gate per session: 50 most recent tool calls stay expanded. */
+  const recencyGate = createRecencyGate(50, 500);
 
   /** Read the active task summary for an in-flight approve call.
    *
@@ -455,6 +514,9 @@ export default function poShellExtension(pi: ExtensionAPI) {
         const expanded = Boolean(context?.expanded);
         const running = context?.durationMs === undefined;
         const isApprove = toolName === "po_shell_task" && args?.action === "approve";
+        // Recency gate: register this call so renderResult can check recentness.
+        const key = String(context?.toolCallId ?? "") || stableKey(toolName, args);
+        recencyGate.note(key);
         // While the approval dialog blocks (running), the result is null and
         // renderResult cannot paint a body.  Read the plan from live state so
         // the human can inspect it before deciding; this branch auto-expands
@@ -462,59 +524,72 @@ export default function poShellExtension(pi: ExtensionAPI) {
         if (running && isApprove) {
           const cwd = context?.cwd ?? "";
           const id = args?.id;
-          return frameComponent((width) => {
-            const frame = formatFrame(toolName, args ?? {}, { content: [{ type: "text" as const, text: approvePlanText(cwd, id) }] }, {
-              cwd,
-              width,
-              expanded: true,
-            });
-            const lines: string[] = [paintLine(frame.top, theme, frame.tone)];
-            for (const row of frame.body ?? []) {
-              lines.push(theme.fg("toolOutput", row.text));
-            }
-            return lines;
-          });
+          return frameComponent(
+            (width) => {
+              const frame = formatFrame(toolName, args ?? {}, { content: [{ type: "text" as const, text: approvePlanText(cwd, id) }] }, {
+                cwd,
+                width,
+                expanded: true,
+              });
+              const lines: string[] = [paintLine(frame.top, theme, frame.tone)];
+              for (const row of frame.body ?? []) {
+                lines.push(theme.fg("toolOutput", row.text));
+              }
+              return lines;
+            },
+            `call:${toolName}:${JSON.stringify({ args, expanded, cwd: context?.cwd, theme: String(theme), key })}`,
+          );
         }
-        return frameComponent((width) => {
-          const frame = formatFrame(toolName, args ?? {}, null, {
-            cwd: context?.cwd,
-            width,
-            expanded,
-          });
-          return [paintLine(frame.top, theme, frame.tone)];
-        });
+        return frameComponent(
+          (width) => {
+            const frame = formatFrame(toolName, args ?? {}, null, {
+              cwd: context?.cwd,
+              width,
+              expanded,
+            });
+            return [paintLine(frame.top, theme, frame.tone)];
+          },
+          `call:${toolName}:${JSON.stringify({ args, expanded, cwd: context?.cwd, theme: String(theme), key })}`,
+        );
       },
       renderResult(result: any, options: any, theme: any, context: any) {
         if (!minimal) return base?.renderResult?.(result, options, theme, context) ?? new Container();
+        // Recency gate: only the 50 most recent rows expand with the global toggle.
         const expanded = Boolean(options?.expanded ?? context?.expanded);
-        return frameComponent((width) => {
-          const frame = formatFrame(toolName, context?.args ?? {}, result, {
-            cwd: context?.cwd,
-            width,
-            isPartial: options?.isPartial,
-            isError: context?.isError,
-            durationMs: context?.durationMs,
-            expanded,
-          });
-          if (!expanded) {
-            // The bottom rule closes the frame the call opened, and carries the
-            // result: two lines per call, never three.
-            const lines = [paintLine(frame.bottom, theme, frame.tone)];
-            for (const row of frame.extra ?? []) {
-              lines.push(theme.fg(row.kind === "error" ? "error" : "muted", row.text));
+        const key = String(context?.toolCallId ?? "") || stableKey(toolName, context?.args);
+        recencyGate.note(key);
+        const expandedGet = expanded && recencyGate.recent(key);
+        return frameComponent(
+          (width) => {
+            const frame = formatFrame(toolName, context?.args ?? {}, result, {
+              cwd: context?.cwd,
+              width,
+              isPartial: options?.isPartial,
+              isError: context?.isError,
+              durationMs: context?.durationMs,
+              expanded: expandedGet,
+            });
+            if (!expandedGet) {
+              // The bottom rule closes the frame the call opened, and carries the
+              // result: two lines per call, never three.
+              const lines = [paintLine(frame.bottom, theme, frame.tone)];
+              for (const row of frame.extra ?? []) {
+                lines.push(theme.fg(row.kind === "error" ? "error" : "muted", row.text));
+              }
+              return lines;
             }
+            // Expanded is the same frame with the prepared body inside: no side
+            // bars, every line the result had up to the ceiling, and the count of
+            // what stayed out. The top rule already came from the call slot, so it
+            // is not repeated here.
+            const lines: string[] = [];
+            for (const row of frame.body ?? []) lines.push(theme.fg("toolOutput", row.text));
+            if (frame.overflow > 0) lines.push(theme.fg("dim", `  … +${frame.overflow} lines`));
+            lines.push(paintLine(frame.bottom, theme, frame.tone));
             return lines;
-          }
-          // Expanded is the same frame with the prepared body inside: no side
-          // bars, every line the result had up to the ceiling, and the count of
-          // what stayed out. The top rule already came from the call slot, so it
-          // is not repeated here.
-          const lines: string[] = [];
-          for (const row of frame.body ?? []) lines.push(theme.fg("toolOutput", row.text));
-          if (frame.overflow > 0) lines.push(theme.fg("dim", `  … +${frame.overflow} lines`));
-          lines.push(paintLine(frame.bottom, theme, frame.tone));
-          return lines;
-        });
+          },
+          `result:${toolName}:${JSON.stringify({ args: context?.args, resultContent: result?.content?.[0]?.text ?? "", expanded: expandedGet, cwd: context?.cwd, theme: String(theme), key })}`,
+        );
       },
     };
   });

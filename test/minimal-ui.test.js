@@ -7,6 +7,7 @@ import {
   TOOL_STYLE,
   cacheLabel,
   contextLabel,
+  createRecencyGate,
   creditLabel,
   dirtyCount,
   editStats,
@@ -1035,4 +1036,75 @@ test("the extension imports every minimal-ui name it uses", async () => {
     (name) => new RegExp(`\\b${name}\\b`).test(extension) && !imported.has(name),
   );
   assert.deepEqual(missing, [], `po-shell.ts uses ${missing.join(", ")} without importing it`);
+});
+
+/* ---------------------------- recency gate ---------------------------- */
+
+test("createRecencyGate: first 60 IDs, last 50 are recent", () => {
+  const gate = createRecencyGate(50, 500);
+  for (let i = 1; i <= 60; i += 1) {
+    gate.note(`id-${i}`);
+  }
+  // First 10 (seq 1-10) are NOT recent (outside the last 50)
+  for (let i = 1; i <= 10; i += 1) {
+    assert.equal(gate.recent(`id-${i}`), false, `id-${i} should not be recent`);
+  }
+  // Last 50 (seq 11-60) ARE recent
+  for (let i = 11; i <= 60; i += 1) {
+    assert.equal(gate.recent(`id-${i}`), true, `id-${i} should be recent`);
+  }
+});
+
+test("createRecencyGate: repeated note() does not change sequence", () => {
+  const gate = createRecencyGate(50, 500);
+  gate.note("id-a");
+  gate.note("id-a");
+  gate.note("id-a");
+  assert.equal(gate.recent("id-a"), true);
+  // Adding a second ID
+  gate.note("id-b");
+  // id-a should still be in the last 50
+  assert.equal(gate.recent("id-a"), true);
+});
+
+test("createRecencyGate: after 500+ notes, old IDs are pruned and recent() stays correct", () => {
+  const gate = createRecencyGate(50, 500);
+  // Prime with 500 IDs
+  for (let i = 1; i <= 500; i += 1) {
+    gate.note(`id-${i}`);
+  }
+  // Now note 501 more IDs (501..1001)
+  for (let i = 501; i <= 1001; i += 1) {
+    gate.note(`id-${i}`);
+  }
+  // The first ~50 IDs should have been pruned (evicted)
+  assert.equal(gate.recent("id-1"), false, "id-1 should have been pruned");
+  // IDs around the middle of the first batch
+  assert.equal(gate.recent("id-100"), false, "id-100 should have been pruned");
+  // The last 50 IDs (952..1001) should be recent
+  for (let i = 952; i <= 1001; i += 1) {
+    assert.equal(gate.recent(`id-${i}`), true, `id-${i} should be recent`);
+  }
+  // The boundary: id-951 should NOT be recent (it's the 51st from the end)
+  assert.equal(gate.recent("id-951"), false, "id-951 should not be recent (51st from end)");
+});
+
+test("createRecencyGate: defaults to capacity 50, pruneAfter 500", () => {
+  const gate = createRecencyGate();
+  for (let i = 1; i <= 60; i += 1) {
+    gate.note(`x-${i}`);
+  }
+  for (let i = 1; i <= 10; i += 1) {
+    assert.equal(gate.recent(`x-${i}`), false);
+  }
+  for (let i = 11; i <= 60; i += 1) {
+    assert.equal(gate.recent(`x-${i}`), true);
+  }
+});
+
+test("createRecencyGate: recent() false for never-noted IDs", () => {
+  const gate = createRecencyGate(50, 500);
+  gate.note("id-a");
+  assert.equal(gate.recent("id-b"), false);
+  assert.equal(gate.recent(""), false);
 });
