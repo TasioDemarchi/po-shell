@@ -121,6 +121,15 @@ sube: llegar a `high` a mitad de task re-arma la aprobación (`docs/features/ris
 
 | Item | Descripción |
 |---|---|
+| **URGENTE: cache no supera ~87%** | Analizar si el harness rompe el prefijo cacheable. Sospechas: el `<po_shell_state>` por turno es mensaje nuevo (no rompe cache pero suma tokens uncached en la cola — puede que 87% sea el esperado para un harness con estado per-turn); directivas variables; checkpoint tras compaction. Medir con `usage.cacheRead`/`cacheWrite` por turno contra el prefijo teórico. Contexto: `state/urgent-next-session` en memoria. |
+| **URGENTE: subagentes sin turnos suficientes** | `turns_exceeded` esta semana (41/40, 25/24). Discriminar: presupuesto `maxTurns` default del padre, misión demasiado ancha, o medición floja del hijo. Loggear turnos estimados vs reales de un worker real; ajustar budgets o partir missions. Contexto: `state/urgent-next-session` en memoria. |
+| Spawns sin huérfanos (D3) | Detectar spawns de larga vida (tmux detached, daemons) con reconocedor léxico en el gate + ledger `spawned` en el scratch + kill en `sweepScratch`. Diseño: `docs/features/no-orphan-spawns.md`. |
+| Diagnóstico de los 25 fallos de `npm test` | Preexistentes (ENOENT `shell.test.js`, hash de scratch, indexador): misma lista en dos baselines medidos. Diagnosticar y arreglar aparte. |
+
+### Pendiente (sin urgencia)
+
+| Item | Descripción |
+|---|---|
 | Medir los turnos del worker | El turno de cierre, el inline de `context_files` y el piso derivado ya están (`docs/features/worker-missions.md`, D2). Falta medir contra una misión de worker real: turnos antes de la primera edición y créditos. Primer dato: un explorer con 3 context_files inlineados respondió en **1 turno y 0 tool calls** (antes, el mismo tipo de consulta gastaba 10–16 turnos leyendo). |
 | Estrategia para que el worker cumpla | Con la evidencia de arriba, comparar: tasks atómicas (una unidad de conducta), misiones con el parche ya escrito, o un worker que solo verifica. Medir créditos y turnos por estrategia en el mismo cambio. **Sin workers en paralelo**: ver § Descartado. |
 | Eliminar `pi-violeta` y variantes | Borrar el harness anterior por completo. Antes: inventario (repos, symlinks del `PATH`, extensiones, skills, memorias, sesiones, alias de shell, referencias en `AGENTS.md` globales), `po-shell backup` + `integrity`, y confirmación del humano. **Destructivo**: nunca tocar `~/.po-shell` ni el estado central. |
