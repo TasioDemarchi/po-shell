@@ -93,8 +93,9 @@ docs/                           architecture, recovery, scratch, self-hosting, s
 
 ## Buscar en este repo
 
-Esta sección viaja dentro de la misión de cada hijo (el orquestador la inyecta como convenciones), así
-que también la lee un explorer que nunca vio el repo.
+De esta sección el hijo no recibe nada: al hijo le viaja un extracto (`childConventions`: `## Commands` y
+`## Map`, tope 3 KB). Lo de abajo es el método del orquestador; las reglas del hijo viven en
+`prompts/subagents/<rol>.md`.
 
 - **Empezá por `docs/code-map.md`.** Dice, por archivo, qué exporta y quién lo importa. Un `read`
   contesta lo que `grep` contesta mal. Si está viejo: `po-shell map`.

@@ -122,9 +122,9 @@ sube: llegar a `high` a mitad de task re-arma la aprobación (`docs/features/ris
 | Item | Descripción |
 |---|---|
 | **URGENTE: cache no supera ~87%** | Analizar si el harness rompe el prefijo cacheable. Sospechas: el `<po_shell_state>` por turno es mensaje nuevo (no rompe cache pero suma tokens uncached en la cola — puede que 87% sea el esperado para un harness con estado per-turn); directivas variables; checkpoint tras compaction. Medir con `usage.cacheRead`/`cacheWrite` por turno contra el prefijo teórico. Contexto: `state/urgent-next-session` en memoria. |
-| **URGENTE: subagentes sin turnos suficientes** | `turns_exceeded` esta semana (41/40, 25/24). Discriminar: presupuesto `maxTurns` default del padre, misión demasiado ancha, o medición floja del hijo. Loggear turnos estimados vs reales de un worker real; ajustar budgets o partir missions. Contexto: `state/urgent-next-session` en memoria. |
-| Spawns sin huérfanos (D3) | Detectar spawns de larga vida (tmux detached, daemons) con reconocedor léxico en el gate + ledger `spawned` en el scratch + kill en `sweepScratch`. Diseño: `docs/features/no-orphan-spawns.md`. |
-| Diagnóstico de los 25 fallos de `npm test` | Preexistentes (ENOENT `shell.test.js`, hash de scratch, indexador): misma lista en dos baselines medidos. Diagnosticar y arreglar aparte. |
+| **Hecho: subagentes sin turnos suficientes** | El tope de turnos se fue (D2, `#91`): no hay `max_turns`, corta el watchdog de silencio (4 min idle, 30 min con tool en vuelo) y el deadline absoluto de 30 min. Medición y remedios de los 108 runs: `docs/features/subagent-limits-gentle.md`. |
+| Spawns sin huérfanos (D3/D5) | Entregado en `9b49756`: `detectSpawns` + ledger `spawned` con TTL 10 min + reaper cada 3 min + `po-shell spawns list\|renew\|clean`. Diseño: `docs/features/no-orphan-spawns.md`. |
+| Diagnóstico de los 26 fallos de `npm test` | Preexistentes y verificados en `HEAD` limpio: ENOENT `shell.test.js`, hash de scratch, indexador, `docs/code-map.md` viejo. Diagnosticar y arreglar aparte. |
 
 ### Pendiente (sin urgencia)
 

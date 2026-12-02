@@ -37,7 +37,7 @@ import {
 import { applyUiMode, panelMode, setPanelMode, uiMode } from "../src/ui.js";
 import { activeDirectives, getContext, searchContext } from "../src/context.js";
 import { confirmDestructive, planApprovalTitle, PLAN_APPROVE, PLAN_REJECT } from "../src/confirm.js";
-import { buildMission, buildSubagentArgs, capReport, delegationMeta, partialReport, readContextFiles, runPiJson, usageTotal } from "../src/delegate.js";
+import { buildMission, buildSubagentArgs, capReport, childConventions, delegationMeta, partialReport, readContextFiles, runPiJson, treeSnapshot, usageTotal } from "../src/delegate.js";
 import { formatCredits, costSummary, recordCost } from "../src/costs.js";
 import { createSubagentScratch, listScratch, DEFAULT_TTL_MS, REAPER_INTERVAL_MS, reapSpawns, killSpawned, renewSpawn } from "../src/scratch.js";
 import { detectSpawns } from "../src/spawns.js";
@@ -45,11 +45,11 @@ import { memoryAction, taskAction } from "../src/tool-defaults.js";
 import { PACKAGE_ROOT } from "../src/shell.js";
 import { mutatingCommand } from "../src/policy.js";
 import { semanticConfig } from "../src/semantic.js";
-import { cacheHit, planLines, sessionMetrics, statsLines, evaluateHints, hitRateRing } from "../src/stats.js";
+import { cacheHit, hintRows, planLines, sessionMetrics, statsLines, evaluateHints, hitRateRing } from "../src/stats.js";
 import { windowFrame, windowWidth } from "../src/window.js";
 import { askOptions, isFollowUp } from "../src/decisions.js";
 import { looksUnfilled } from "../src/scaffold.js";
-import { budgetCheck, roleBudgets, roleTools, validateMission } from "../src/subagent-roles.js";
+import { roleBudgets, roleTools, validateMission } from "../src/subagent-roles.js";
 import { createWorktree, worktreeChanges, worktreesDir } from "../src/worktree.js";
 import { fetchUsage } from "../src/nan-usage.js";
 import {
@@ -803,58 +803,18 @@ export default function poShellExtension(pi: ExtensionAPI) {
     },
   });
 
-  /** Muted hint blocks for /hints, built from the real evaluated state. */
-  function hintsBlocks(width: number, ctxPercent: number): string[] {
-    const result = evaluateHints({
-      ctxPercent,
-      cacheStats: { cached: sessionCacheRead, input: sessionInput },
-      compactionCount: hintCompactionCount,
-      recentRates: hitRateRingBuffer.values(),
-    });
-    return [
-      ...hintBlock(result.ctx.level, result.ctx.text, width, { muted: true }).lines,
-      ...hintBlock(result.cache.level, result.cache.text, width, { muted: true }).lines,
-      ...hintBlock(result.compaction.level, result.compaction.text, width, { muted: true }).lines,
-    ];
-  }
-
   pi.registerCommand("hints", {
     description: "Show all context, cache and compaction hints (muted, informational)",
     handler: async (_args, ctx) => {
-      if (!ctx.hasUI) {
-        ctx.ui.notify("hints: command requires UI", "warning");
-        return;
-      }
-      const width = Math.min(Number(process.stdout.columns) || 80, 120);
       const ctxPercent = ctx.getContextUsage?.()?.percent ?? 0;
-      const blocks = hintsBlocks(width, ctxPercent);
-      const hint = "esc close";
-      if (ctx.mode !== "tui" || !ctx.hasUI) {
-        ctx.ui.notify(blocks.join("\n"), "info");
-        return Promise.resolve();
-      }
-      const columns = Number(process.stdout.columns) || 0;
-      const wanted = windowWidth({ title: "hints", body: blocks, hint });
-      const winWidth = columns > 20 ? Math.min(wanted, columns - 2) : wanted;
-
-      return ctx.ui.custom(
-        (tui: any, theme: any, keybindings: any, done: (value?: unknown) => void) => ({
-          render() {
-            return windowFrame({ title: "hints", body: blocks, hint, width: winWidth }).map(
-              (row: any) => theme.fg("dim", row.text),
-            );
-          },
-          handleInput(data: string) {
-            if (keybindings.matches(data, "tui.select.cancel") || data === "q") done(undefined);
-          },
-          invalidate() {},
-        }),
-        {
-          overlay: true,
-          overlayOptions: { width: winWidth, anchor: "center", margin: 1 },
-          blocked: { kind: "question", message: "hints" },
-        },
-      );
+      const hints = evaluateHints({
+        ctxPercent,
+        cacheStats: { cached: sessionCacheRead, input: sessionInput },
+        compactionCount: hintCompactionCount,
+        recentRates: hitRateRingBuffer.values(),
+      });
+      const body = hintRows(hints).map((entry) => ({ text: entry.text, role: hintLevelRole(entry.level) }));
+      await openWindow(ctx, { title: "hints", body });
     },
   });
 
@@ -882,9 +842,13 @@ export default function poShellExtension(pi: ExtensionAPI) {
   // The body is final before the window opens. An overlay keeps the width it was
   // created with, so growing it later (`fetching…` → four model rows) left a box
   // too narrow for its own content, with every row cut.
-  function openWindow(ctx: any, options: { title: string; body: string[]; hint?: string }) {
+  function openWindow(ctx: any, options: { title: string; body: Array<string | { text: string; role?: string }>; hint?: string }) {
     const hint = options.hint ?? "esc close";
-    const body = options.body;
+    // Normalize once: every entry gets a text and a role.
+    const rows = options.body.map((entry) =>
+      typeof entry === "string" ? { text: entry, role: "text" } : { text: String(entry.text ?? ""), role: entry.role ?? "text" },
+    );
+    const body = rows.map((row) => row.text);
     if (ctx.mode !== "tui" || !ctx.hasUI) {
       // No TUI to draw on: the numbers still have to be reachable somehow.
       ctx.ui.notify(body.join("\n"), "info");
@@ -900,9 +864,18 @@ export default function poShellExtension(pi: ExtensionAPI) {
     return ctx.ui.custom(
       (tui: any, theme: any, keybindings: any, done: (value?: unknown) => void) => ({
         render() {
-          return windowFrame({ title: options.title, body, hint, width }).map((row: any) =>
-            theme.fg(row.kind === "border" || row.kind === "hint" ? "dim" : "text", row.text),
-          );
+          const frame = windowFrame({ title: options.title, body, hint, width });
+          const rendered: string[] = [];
+          let bodyIndex = 0;
+          for (const row of frame) {
+            if (row.kind === "body") {
+              const role = rows[bodyIndex++].role;
+              rendered.push(theme.fg(role, row.text));
+            } else {
+              rendered.push(theme.fg(row.kind === "border" || row.kind === "hint" ? "dim" : "text", row.text));
+            }
+          }
+          return rendered;
         },
         handleInput(data: string) {
           if (keybindings.matches(data, "tui.select.cancel") || data === "q") done(undefined);
@@ -1624,8 +1597,6 @@ export default function poShellExtension(pi: ExtensionAPI) {
       tools: Type.Optional(Type.Array(Type.String())),
       model: Type.Optional(Type.String()),
       timeout_seconds: Type.Optional(Type.Number()),
-      max_tokens: Type.Optional(Type.Number()),
-      max_turns: Type.Optional(Type.Number()),
     }),
     async execute(_id, params, _signal, _onUpdate, ctx) {
       // The same gate the tool_call hook applies, repeated where the work starts:
@@ -1652,8 +1623,6 @@ export default function poShellExtension(pi: ExtensionAPI) {
         return { ...text(`po_shell_delegate: ${(error as Error).message}`), isError: true };
       }
       const budgets = roleBudgets(params.role, {
-        maxTurns: params.max_turns,
-        maxTokens: params.max_tokens,
         timeoutSeconds: params.timeout_seconds,
       });
       // Isolation is the human's decision, recorded on the task by the CLI. A
@@ -1726,23 +1695,18 @@ export default function poShellExtension(pi: ExtensionAPI) {
           isError: true,
         };
       }
-      const budget = budgetCheck(params.role, { requested: params.max_turns ?? 0, files: contextFiles.length, done: done.length });
-      if (!budget.ok) {
-        return { ...text(`po_shell_delegate: ${budget.message}`), isError: true };
-      }
       // Read context files so the mission carries their content inline.
       const { blocks: contextBlocks } = readContextFiles(ctx.cwd, contextFiles);
       const prompt = buildMission({
         role: params.role,
         task: params.task,
         contextFiles,
-        conventions: agentsMd,
+        conventions: childConventions(agentsMd),
         buildTest,
         surfaces,
         done,
         outOfScope: String(params.out_of_scope ?? ""),
         contextContents: contextBlocks,
-        maxTurns: budgets.maxTurns,
       });
       const args = buildSubagentArgs({
         guardPath: subagentGuard,
@@ -1781,7 +1745,6 @@ export default function poShellExtension(pi: ExtensionAPI) {
         const result = await runPiJson(childCwd, args, {
           signal: _signal,
           maxTokens: budgets.maxTokens || undefined,
-          maxTurns: budgets.maxTurns,
           timeoutMs,
           tmpDir: childScratch?.dir,
           surfaces,
@@ -1836,7 +1799,6 @@ export default function poShellExtension(pi: ExtensionAPI) {
                 credits: subagentCost?.credits ?? null,
                 turns: result.turns,
                 maxTokens: budgets.maxTokens || null,
-                maxTurns: budgets.maxTurns,
                 timeoutSeconds: budgets.timeoutSeconds,
                 done,
                 buildTest,
@@ -1872,11 +1834,14 @@ export default function poShellExtension(pi: ExtensionAPI) {
                 }
               })()
             : "";
+          const tree = worktree
+            ? diffStat
+            : treeSnapshot(ctx.cwd, surfaces);
           return text(
             [
               `role: ${params.role}`,
               `status: ${result.status}`,
-              `turns: ${result.turns}/${budgets.maxTurns}`,
+              `turns: ${result.turns}`,
               `credits: ${subagentCost ? formatCredits(subagentCost.credits) : "n/a"}`,
               agentsNote,
               artifact?.resultPath ? `artifact: ${artifact.resultPath}` : "",
@@ -1884,12 +1849,12 @@ export default function poShellExtension(pi: ExtensionAPI) {
               partialReport({
                 status: result.status,
                 turns: result.turns,
-                maxTurns: budgets.maxTurns,
                 text: output,
                 notes: result.notes ?? [],
                 diffStat,
                 artifactPath: artifact?.resultPath ?? "",
                 worktree: worktree ? { path: worktree.path, branch: worktree.branch } : null,
+                tree,
               }),
             ]
               .filter(Boolean)
@@ -1914,7 +1879,6 @@ export default function poShellExtension(pi: ExtensionAPI) {
               agentsNote,
               worktree ? `worktree: ${worktree.path} (branch ${worktree.branch})` : "",
               worktree ? `changes: ${worktreeChanges(worktree.path).files.length} files — revisá el diff antes de mergear o descartar` : "",
-              `budget: max_tokens=${params.max_tokens ?? 0} (output acumulado) max_turns=${budgets.maxTurns}`,
               `output: ${result.outputTokens ?? 0} tokens`,
               capped.truncated ? `report: ${capped.deliveredBytes} of ${capped.bytes} bytes (full text in the artifact)` : "",
               `artifact: ${artifact ? artifact.resultPath : artifactError ? `fallo (${artifactError})` : "(no guardado)"}`,

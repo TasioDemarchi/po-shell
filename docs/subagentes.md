@@ -63,13 +63,13 @@ Pares: `orchestrator_session_id`, `_list`, `_consult`, `_send_message`.
 
 | Límite | gentle-shell | po-shell |
 |---|---|---|
-| Tiempo | presupuesto de silencio **renovable**: 4 min idle, 30 min si hay tool anunciada | timeout **absoluto** 10–3600 s |
-| Tokens | usage por tarea + cola `maxConcurrency` | `max_tokens` + `max_turns` |
-| Reporte | cap de 16 KiB cabeza+cola, nunca corta JSON, texto completo por `subagent_result` | sin cap |
-| Escritura | `bounded-writer-admission.ts`: la tarea declara `## Allowed edit surfaces` y se rechaza en `tool_call` todo write fuera | ninguna |
+| Tiempo | presupuesto de silencio **renovable**: 4 min idle, 30 min si hay tool anunciada | watchdog de silencio 4 min idle, 30 min con tool en vuelo, + deadline absoluto de 30 min |
+| Tokens | usage por tarea + cola `maxConcurrency` | solo telemetría: sin tope de turnos ni de tokens desde la tool |
+| Reporte | cap de 16 KiB cabeza+cola, nunca corta JSON, texto completo por `subagent_result` | cap de 16 KiB cabeza+cola, nunca corta JSON, texto completo en `agents/run-*/result.md` |
+| Escritura | `bounded-writer-admission.ts`: la tarea declara `## Allowed edit surfaces` y se rechaza en `tool_call` todo write fuera | guard por surfaces en el hijo + rechazo de `.md` y del estado |
 | Permisos | el hijo no hereda yolo/auto; destructivos bloqueados secos | guard de tools, `.md`/estado, y ahora formas destructivas |
 | Background | `bash_background` exige policy `on` al despachar; ventana de drain al asentar | no existe |
-| Cierre | drain 5 s + cleanup 5 s, kill por grupo de procesos | SIGTERM → SIGKILL a los 2 s |
+| Cierre | drain 5 s + cleanup 5 s, kill por grupo de procesos | SIGTERM al grupo de procesos → SIGKILL a los 2 s |
 
 ### 5. Observabilidad y verificación
 

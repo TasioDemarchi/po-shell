@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -36,6 +36,46 @@ function assistantText(message) {
 }
 
 /**
+ * Deterministic extract from AGENTS.md: only the sections a child actually
+ * needs, in a fixed order. The orchestrator's operating manual never travels
+ * inside a child's mission.
+ *
+ * Keeps sections whose heading (trimmed, case-insensitive) is exactly one of
+ * "Commands", "Risky paths", "Map" — in that order — each with its heading
+ * line and body up to the next "## " (not included). Drops everything else.
+ * Applies the existing sliceUtf8 byte cap. Returns "" when none of the three
+ * headings exists; ignores input that is not a string.
+ */
+export function childConventions(agentsMd, maxBytes = 3072) {
+  if (typeof agentsMd !== "string") return "";
+  const wanted = ["Commands", "Risky paths", "Map"];
+  const lines = agentsMd.split("\n");
+  const sections = [];
+  let i = 0;
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (/^## /.test(lines[i]) && !/^### /.test(lines[i])) {
+      const heading = trimmed.slice(3).trim();
+      const bodyStart = i + 1;
+      let j = bodyStart;
+      while (j < lines.length && !/^## /.test(lines[j])) {
+        j++;
+      }
+      const body = lines.slice(bodyStart, j).join("\n");
+      if (wanted.includes(heading)) {
+        sections.push(lines[i] + "\n" + body);
+      }
+      i = j;
+    } else {
+      i++;
+    }
+  }
+  if (sections.length === 0) return "";
+  const raw = sections.join("\n");
+  return sliceUtf8(raw, maxBytes);
+}
+
+/**
  * The project's conventions travel with the mission, but never at any price: a
  * root AGENTS.md is a whole document, and the child pays for every byte on
  * every turn of its cached prefix.
@@ -57,7 +97,6 @@ function conventionsSection(conventions, maxBytes) {
   }
   const section = [
     "PROJECT CONVENTIONS (AGENTS.md)",
-    "- You are a child agent: ignore anything below about delegating, writing project documents or closing a task.",
     body,
   ];
   const kept = Buffer.byteLength(body, "utf8");
@@ -84,7 +123,6 @@ export function buildMission({
   done = [],
   outOfScope = "",
   contextContents = [],
-  maxTurns,
 } = {}) {
   const files = (Array.isArray(contextFiles) ? contextFiles : []).map((file) => String(file).trim()).filter(Boolean);
   const items = (Array.isArray(done) ? done : []).map((item) => String(item).trim()).filter(Boolean);
@@ -114,18 +152,6 @@ export function buildMission({
   if (surfaces.length) {
     lines.push("", "EDIT SURFACES (the only paths you may write):", ...surfaces.map((surface) => `- ${surface}`));
   }
-  // A child cannot administer a budget it does not see, so the ceiling is
-  // written down and the final turn is reserved for the plain-text report.
-  const turnBudget = Math.trunc(Number(maxTurns) || 0);
-  if (turnBudget > 0) {
-    // One turn has no "last one": it is the only one, so the sentence says so
-    // instead of counting down from turn 0.
-    const budgetLine =
-      turnBudget === 1
-        ? "- You have one turn in total. Answer in plain text now: no tool calls, just the report."
-        : `- You have ${turnBudget} turns in total. Spend the last one answering in plain text: no tool calls after turn ${turnBudget - 1}.`;
-    lines.push("", "BUDGET (turns)", budgetLine);
-  }
   if (items.length) lines.push("", "DONE WHEN", ...items.map((item) => `- ${item}`));
   if (outOfScope) lines.push("", "OUT OF SCOPE", String(outOfScope).trim());
 
@@ -138,16 +164,24 @@ export function buildMission({
  * `text` on a killed child is whatever it was saying when the axe fell, so the
  * notes and the pending work are what make the handoff usable.
  */
-export function partialReport({ status, turns = 0, maxTurns = 0, text = "", notes = [], diffStat = "", artifactPath = "", worktree = null } = {}) {
+export function partialReport({ status, turns = 0, text = "", notes = [], diffStat = "", artifactPath = "", worktree = null, tree = "" } = {}) {
   const reason = String(status ?? "partial");
-  const budget = maxTurns ? ` (${turns}/${maxTurns} turns)` : "";
+  const turnInfo = turns ? ` (${turns} turns)` : "";
   const last = String(text ?? "").trim();
   const history = (Array.isArray(notes) ? notes : []).map((note) => String(note).trim()).filter(Boolean);
-  const lines = [`status: ${reason}${budget}`];
+  const lines = [`status: ${reason}${turnInfo}`];
   if (last) lines.push("", "last message:", last);
   if (history.length > 1) {
     lines.push("", "progress:");
-    for (const note of history.slice(-3)) lines.push(`- ${note.split("\n")[0].slice(0, 240)}`);
+    const filtered = history.slice(-3).filter(
+      (note) => !(note.length < 160 && note.endsWith(":")),
+    );
+    if (filtered.length === 0 && history.length > 0) {
+      // All notes are lead-ins — say so instead of hiding them.
+      lines.push("- the child left no prose beyond lead-ins.");
+    } else {
+      for (const note of filtered) lines.push(`- ${note.split("\n")[0].slice(0, 240)}`);
+    }
   }
   // An unattributed diff is worse than no diff: without its own worktree the
   // only tree to look at is the parent's, and that one was already dirty.
@@ -159,6 +193,9 @@ export function partialReport({ status, turns = 0, maxTurns = 0, text = "", note
     lines.push("", `changed so far (uncommitted):`, diff);
   } else if (worktree?.path) {
     lines.push("", "changed so far (uncommitted): none — the child's worktree is clean.");
+  } else if (tree) {
+    lines.push("", `changed so far (parent's tree, already dirty before the child started, filtered to the child's surfaces):`, tree);
+    lines.push("", "Read those files instead of trusting the line count — the parent's tree was dirty before the child started.");
   } else {
     lines.push(
       "",
@@ -365,11 +402,17 @@ export function readContextFiles(cwd, files, { maxFileBytes = 8192, maxTotalByte
   return { blocks, totalBytes, skipped };
 }
 
+/** Silence watchdog thresholds (ms). A child that stops emitting events is killed by silence, not by a total clock. */
+export const DEFAULT_STALL_MS = 4 * 60 * 1000;
+/** Tool-in-flight watchdog: a tool that runs longer than this gets the same silence treatment. */
+export const DEFAULT_TOOL_STALL_MS = 30 * 60 * 1000;
+
 export function runPiJson(cwd, args, options = {}) {
   const env = options.env ?? process.env;
   const maxTokens = Number(options.maxTokens) || 0;
-  const maxTurns = Number(options.maxTurns) || 0;
   const timeoutMs = Math.max(1000, Number(options.timeoutMs) || 300_000);
+  const stallMs = Math.max(1, Number(options.stallMs) || DEFAULT_STALL_MS);
+  const toolStallMs = Math.max(1, Number(options.toolStallMs) || DEFAULT_TOOL_STALL_MS);
   const signal = options.signal;
 
   return new Promise((resolve) => {
@@ -384,7 +427,6 @@ export function runPiJson(cwd, args, options = {}) {
         turns: 0,
         status: "aborted",
         budgetExceeded: false,
-        turnsExceeded: false,
         timedOut: false,
         notes: [],
       });
@@ -410,6 +452,7 @@ export function runPiJson(cwd, args, options = {}) {
       cwd,
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
     });
 
     let buffer = "";
@@ -427,7 +470,6 @@ export function runPiJson(cwd, args, options = {}) {
     // Spend is completed output. Counting input or cache here killed children
     // whose cached prefix alone exceeded the budget on turn one.
     let outputSpent = 0;
-    let turnsExceeded = false;
     let timedOut = false;
     let aborted = false;
     let settled = false;
@@ -436,56 +478,55 @@ export function runPiJson(cwd, args, options = {}) {
     // but dies without completing a full turn is "stalled" (generation was
     // under way) rather than truly exceeded or errored.
     let toolsStarted = 0;
+    // Silence watchdog state
+    let stalled = false;
+    let stallTimer = null;
+    let toolInFlight = false;
+    let currentToolName = "";
+
+    /** Arm the silence watchdog with the right budget depending on tool state. */
+    const armStallTimer = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        if (settled) return;
+        if (toolInFlight) {
+          stalled = true;
+          notes.unshift(`tool "${currentToolName}" in flight for ${toolStallMs / 60000} min`);
+        } else {
+          stalled = true;
+          notes.unshift(`no events for ${stallMs / 60000} min`);
+        }
+        kill();
+      }, toolInFlight ? toolStallMs : stallMs);
+      stallTimer.unref?.();
+    };
 
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timeoutTimer);
       if (forceTimer) clearTimeout(forceTimer);
+      clearTimeout(stallTimer);
       signal?.removeEventListener("abort", onAbort);
-      // Stalled: generation was under way (tools started) but no turn completed.
-      // The child started tool execution but died without a turn_end — the provider
-      // killed it while streaming thinking/tool deltas (the "colgados" from the
-      // 78-run study: pure message_update streams with zero turn_end). Status is
-      // distinct from turns_exceeded so the post-mortem and meta.json signal it.
-      // Guard: no timeout, no budget kill, no abort, zero turns, but at least one
-      // tool was launched.  (turnsExceeded can never be true here: it flips only
-      // via turn_end, which we require is absent.)
-      if (
-        !timedOut &&
-        !budgetExceeded &&
-        !aborted &&
-        turns === 0 &&
-        toolsStarted > 0
-      ) {
-        return resolve({
-          code: exitCode,
-          text: text || lastLiveText || liveText,
-          stderr,
-          events,
-          usage,
-          totalUsage,
-          outputTokens: outputSpent,
-          turns,
-          status: "stalled",
-          budgetExceeded,
-          turnsExceeded,
-          timedOut,
-          notes,
-        });
-      }
 
-      const status = timedOut
-        ? "timeout"
-        : budgetExceeded
-          ? "budget_exceeded"
-          : turnsExceeded
-            ? "turns_exceeded"
-            : aborted
-              ? "aborted"
-              : exitCode === 0
-                ? "ok"
-                : "error";
+      // Legacy path: child started tools but never completed a turn.  Now
+      // folded into the single status computation below so the watchdog flag
+      // wins over it.
+      const legacyStalled = !timedOut && !budgetExceeded && !aborted && turns === 0 && toolsStarted > 0;
+
+      const status = stalled
+        ? "stalled"
+        : legacyStalled
+          ? "stalled"
+          : timedOut
+            ? "timeout"
+            : budgetExceeded
+              ? "budget_exceeded"
+              : aborted
+                  ? "aborted"
+                  : exitCode === 0
+                    ? "ok"
+                    : "error";
       resolve({
         code: exitCode,
         text: text || lastLiveText || liveText,
@@ -497,7 +538,6 @@ export function runPiJson(cwd, args, options = {}) {
         turns,
         status,
         budgetExceeded,
-        turnsExceeded,
         timedOut,
         notes,
       });
@@ -505,13 +545,20 @@ export function runPiJson(cwd, args, options = {}) {
 
     const kill = () => {
       if (child.killed) return;
-      child.kill("SIGTERM");
-      forceTimer = setTimeout(() => child.kill("SIGKILL"), 2000);
+      try { process.kill(-child.pid, "SIGTERM"); } catch {
+        child.kill("SIGTERM");
+      }
+      forceTimer = setTimeout(() => {
+        try { process.kill(-child.pid, "SIGKILL"); } catch {
+          child.kill("SIGKILL");
+        }
+      }, 2000);
       forceTimer.unref?.();
     };
 
     const onAbort = () => {
       aborted = true;
+      clearTimeout(stallTimer);
       kill();
     };
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -572,21 +619,22 @@ export function runPiJson(cwd, args, options = {}) {
           lastLiveText = liveText;
           liveText = "";
         }
-        if (maxTurns && turns >= maxTurns) {
-          turnsExceeded = true;
-        }
-        // The child was told in its mission to spend the last turn reporting, so
-        // the axe waits one turn instead of throwing away a finished tree.
-        if (maxTurns && turns > maxTurns) {
-          kill();
-        }
       }
 
       // Track tool execution events: a stalled child starts a tool (generation)
       // but the provider kills it before the next turn_end can complete the turn.
       if (event.type === "tool_execution_start") {
         toolsStarted += 1;
+        toolInFlight = true;
+        currentToolName = event.toolName || "";
       }
+      if (event.type === "tool_execution_end") {
+        toolInFlight = false;
+        currentToolName = "";
+      }
+
+      // Silence watchdog: re-arm on every parsed event line, after tool state is updated.
+      armStallTimer();
 
       if (event.type === "agent_end" && !text && Array.isArray(event.messages)) {
         for (let i = event.messages.length - 1; i >= 0; i -= 1) {
@@ -598,6 +646,9 @@ export function runPiJson(cwd, args, options = {}) {
         }
       }
     };
+
+    // Start the silence watchdog; it will be re-armed on every event line.
+    armStallTimer();
 
     child.stdout?.on("data", (chunk) => {
       buffer += String(chunk);
@@ -625,4 +676,51 @@ export function runPiJson(cwd, args, options = {}) {
       finish();
     });
   });
+}
+
+/**
+ * Capture the parent's tree state (status + diff stat) without throwing.
+ *
+ * Runs `git status --porcelain` and `git diff --stat HEAD` inside `cwd`,
+ * limited to `surfaces` pathspecs when provided.  Returns a short human-
+ * readable block; returns "" on any error or empty output.  Five-second
+ * timeout, stdio ignore, UTF-8 output.
+ */
+export function treeSnapshot(cwd, surfaces) {
+  try {
+    const statusArgs = ["status", "--porcelain"];
+    if (surfaces && surfaces.length) statusArgs.push("--");
+    for (const s of surfaces) statusArgs.push(s);
+    const statusResult = execFileSync("git", statusArgs, { cwd, encoding: "utf8", stdio: "ignore", timeout: 5000 });
+    const statusLines = String(statusResult).split("\n").filter(Boolean);
+    if (statusLines.length === 0 && (!surfaces || !surfaces.length)) return "";
+
+    const statLines = [];
+    // Cap status output: 15 lines, then a summary line.
+    if (statusLines.length > 15) {
+      statLines.push(...statusLines.slice(0, 15));
+      statLines.push(`+${statusLines.length - 15} more`);
+    } else {
+      statLines.push(...statusLines);
+    }
+
+    // Diff stat: full stat when no surfaces, pathspec-limited otherwise.
+    const statArgs = ["diff", "--stat", "HEAD"];
+    if (surfaces && surfaces.length) {
+      statArgs.push("--");
+      for (const s of surfaces) statArgs.push(s);
+    }
+    let diffOut = "";
+    try {
+      diffOut = execFileSync("git", statArgs, { cwd, encoding: "utf8", stdio: "ignore", timeout: 5000 });
+    } catch {
+      // diff may fail on an empty repo — that's fine.
+    }
+    const trimmed = String(diffOut).trim();
+    if (trimmed) statLines.push("", trimmed);
+    if (statLines.length === 0) return "";
+    return statLines.join("\n");
+  } catch {
+    return "";
+  }
 }

@@ -691,8 +691,7 @@ contrato corto (`prompts/subagents/*.md`) además del protocolo común.
   "build_test": "npm test && npm run check",
   "surfaces": ["src/minimal-ui.js", "test/minimal-ui.test.js"],
   "done": ["formatFrame devuelve top y bottom del mismo ancho", "hay un test de truncado"],
-  "out_of_scope": "colores, emoji",
-  "max_turns": 25
+  "out_of_scope": "colores, emoji"
 }
 ```
 
@@ -795,7 +794,7 @@ Cuando conviene recomendarlo, el orquestador muestra el comando exacto
 delegación, el worktree no; el estado del proyecto tampoco lo aloja porque `po-shell backup` lo copia
 entero. Recibe una rama `po-shell/<run>` y un directorio propio, y el `git status` del padre no cambia.
 
-Al terminar —también cuando falla por `turns_exceeded`, timeout o error— el padre reporta la ruta, la
+Al terminar —también cuando falla por `stalled`, timeout o error— el padre reporta la ruta, la
 rama y los archivos tocados. Mergear o descartar es una decisión del humano, no del agente:
 
 ```bash
@@ -822,24 +821,28 @@ advisories aparte, lo que no corrió y las rutas de scratch para que el padre la
 
 Los hijos corren con `--no-context-files`: **no leen el `AGENTS.md` del proyecto** ni comparten el
 historial del padre. Por eso cada misión lleva un bloque corto con las instrucciones, los comandos de
-build/test, el layout y las convenciones que no se descubren leyendo el código. Las convenciones de
-`AGENTS.md` viajan inlineadas (hasta 16 KiB) porque pegarlas una vez es más barato que hacerlas leer.
+build/test, el layout y las convenciones que no se descubren leyendo el código. De `AGENTS.md` viaja
+solo el extracto de `## Commands` y `## Map` (hasta 3 KiB): pegarlo una vez es más barato que hacerlo
+leer, pero el hijo no necesita el manual del orquestador.
 
 Los `context_files` viajan **con su contenido**: el kernel los lee del disco (no el padre) con tope de
 8 KiB por archivo y 24 KiB total, corta en borde UTF-8 y saltea las rutas inexistentes. La misión los
 incrusta entre `-----BEGIN <path>-----` y `-----END <path>-----`, avisa si truncó y ordena no releerlos
 salvo para un rango que haya quedado afuera. El padre sigue pasando rutas, no contenido.
 
-`max_turns` tiene un **piso derivado de la misión**: `2 × context_files + 2 × DONE WHEN + 3`, acotado
-por el techo del rol. Si el padre pide menos, la delegación **no se lanza** y el error dice el número
-exacto a usar (o que achique la misión). Sin `max_turns`, rige el techo del rol.
+Las convenciones que viajan son un **extracto**, no el `AGENTS.md` entero: `childConventions` deja solo
+las secciones `## Commands`, `## Risky paths` y `## Map` (tope 3 KiB), así el hijo recibe comandos y
+mapa y no las reglas escritas para el orquestador. Las reglas de comportamiento del hijo viven en
+`prompts/subagents/<rol>.md`.
 
 El reporte que entra al contexto del padre está **capado** (16 KiB por defecto, `reportMaxBytes` en
 la config): cabeza + cola + el path del artefacto con el texto completo. Un reporte JSON nunca se
 corta.
 
 `max_tokens` cuenta **tokens de output acumulados** del hijo, no input ni caché: un hijo con un
-prefijo cacheado grande no muere por presupuesto. `max_turns` sigue siendo la cantidad de turnos.
+prefijo cacheado grande no muere por presupuesto. **No hay tope de turnos**: lo que corta es el
+watchdog de silencio (4 min sin eventos, 30 min con una tool en vuelo) y el deadline absoluto del rol
+(30 min). El hijo no administra un contador que no puede ver.
 Cada delegación deja `agents/run-*/result.md` con el texto completo, sus eventos y la meta (rol,
 superficies, presupuesto, créditos); si el artefacto no se puede guardar, el resultado dice
 `artifact: fallo (...)` en vez de callarse.

@@ -7,6 +7,7 @@ import {
   buildMission,
   buildSubagentArgs,
   capReport,
+  childConventions,
   delegationMeta,
   partialReport,
   readContextFiles,
@@ -154,6 +155,20 @@ test("max_tokens stops when accumulated output passes the budget", async () => {
   assert.ok(result.outputTokens > 2000);
 });
 
+test("runPiJson has no turn cap — 45 turns succeed", async () => {
+  const dir = tempDir("po-shell-delegate-");
+  const turns = Array.from({ length: 45 }, () => `printf '%s\\n' '{"type":"turn_end"}'`);
+  const fake = fakePi(
+    dir,
+    [...turns, `printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input":10,"output":2,"totalTokens":12}}}'`, "exit 0"].join("\n"),
+  );
+
+  const result = await runPiJson(dir, [], { env: envFor(fake), timeoutMs: 30000 });
+  assert.equal(result.status, "ok");
+  assert.equal(result.text, "done");
+  assert.ok(result.turns >= 45);
+});
+
 test("delegationMeta carries every field and never reads a later binding", () => {
   const meta = delegationMeta({
     role: "worker",
@@ -170,7 +185,6 @@ test("delegationMeta carries every field and never reads a later binding", () =>
     credits: 1.5,
     turns: 2,
     maxTokens: 30000,
-    maxTurns: 5,
     timeoutSeconds: 300,
   });
   assert.equal(meta.task.length, 4000);
@@ -184,75 +198,55 @@ test("delegationMeta carries every field and never reads a later binding", () =>
   assert.equal(empty.task, "");
 });
 
-test("runPiJson stops when max_turns is reached", async () => {
-  const dir = tempDir("po-shell-delegate-");
+
+test("runPiJson kills a silent child and reports stalled", async () => {
+  // The child prints one event line then sleeps far longer than stallMs.
+  // The silence watchdog should fire, killing the child with status "stalled".
+  const dir = tempDir("po-shell-silence-");
   const fake = fakePi(
     dir,
     [
       `printf '%s\\n' '{"type":"turn_end"}'`,
-      "sleep 1",
+      "sleep 30",
       "exit 0",
     ].join("\n"),
   );
 
   const result = await runPiJson(dir, [], {
     env: envFor(fake),
-    maxTurns: 1,
-    timeoutMs: 5000,
+    stallMs: 120,
+    timeoutMs: 30000,
   });
-  assert.equal(result.status, "turns_exceeded");
-  assert.equal(result.turnsExceeded, true);
+  assert.equal(result.status, "stalled");
+  assert.equal(result.timedOut, false);
+  assert.ok(result.notes[0].includes("no events"), `notes[0] should mention silence: ${result.notes[0]}`);
 });
 
-test("runPiJson grants one closing turn past the ceiling", async () => {
-  const dir = tempDir("po-shell-delegate-");
+test("runPiJson tool stall ceiling does not kill a long-running tool in time", async () => {
+  // The child starts a tool (tool_execution_start), stays silent longer than
+  // stallMs but shorter than toolStallMs, then completes and exits 0.
+  // The tool budget (toolStallMs) should govern, so the run finishes ok.
+  const dir = tempDir("po-shell-tool-stall-");
   const fake = fakePi(
     dir,
     [
-      `printf '%s\\n' '{"type":"turn_end"}'`,
+      `printf '%s\\n' '{"type":"tool_execution_start","toolName":"grep"}'`,
       "sleep 0.3",
+      `printf '%s\\n' '{"type":"tool_execution_end"}'`,
       `printf '%s\\n' '{"type":"turn_end"}'`,
-      "sleep 0.3",
-      `printf '%s\\n' '{"type":"turn_end"}'`,
-      "sleep 2",
+      `printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"usage":{"input":10,"output":2,"totalTokens":12}}}'`,
       "exit 0",
     ].join("\n"),
   );
 
   const result = await runPiJson(dir, [], {
     env: envFor(fake),
-    maxTurns: 2,
-    timeoutMs: 5000,
+    stallMs: 120,
+    toolStallMs: 600,
+    timeoutMs: 10000,
   });
-  // The ceiling was reached on turn two and did not kill: the third turn_end is
-  // the extra one, and that is where the axe falls.
-  assert.equal(result.turns, 3);
-  assert.equal(result.turnsExceeded, true);
-  assert.equal(result.status, "turns_exceeded");
-  assert.equal(result.code, 1);
-});
-
-test("runPiJson keeps the closing text the last turn produces", async () => {
-  const dir = tempDir("po-shell-delegate-");
-  const fake = fakePi(
-    dir,
-    [
-      `printf '%s\\n' '{"type":"turn_end"}'`,
-      `printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"cierre: todo verde"}],"usage":{"input":10,"output":2,"totalTokens":12}}}'`,
-      "sleep 0.3",
-      "exit 0",
-    ].join("\n"),
-  );
-
-  const result = await runPiJson(dir, [], {
-    env: envFor(fake),
-    maxTurns: 1,
-    timeoutMs: 5000,
-  });
-  assert.equal(result.turnsExceeded, true);
-  assert.equal(result.status, "turns_exceeded");
-  assert.match(result.text, /cierre: todo verde/);
-  assert.equal(result.code, 0);
+  assert.equal(result.status, "ok");
+  assert.equal(result.text, "done");
 });
 
 test("saveAgentArtifact writes meta, result and events", () => {
@@ -357,63 +351,16 @@ test("buildMission omits the sections a mission does not carry", () => {
   assert.ok(!withDone.includes("CONTEXT"));
 });
 
-test("buildMission writes the turn budget when it has one", () => {
-  const mission = buildMission({ role: "worker", task: "x", maxTurns: 6 });
-  assert.ok(mission.includes("BUDGET (turns)"));
-  assert.ok(mission.includes("6 turns"));
-  assert.ok(mission.includes("plain text"));
-  assert.equal(
-    buildMission({ role: "worker", task: "x", maxTurns: 6, done: ["y"] }),
-    [
-      "MISSION (role: worker):",
-      "x",
-      "",
-      "BUDGET (turns)",
-      "- You have 6 turns in total. Spend the last one answering in plain text: no tool calls after turn 5.",
-      "",
-      "DONE WHEN",
-      "- y",
-    ].join("\n"),
-  );
-  assert.ok(!buildMission({ role: "worker", task: "x" }).includes("BUDGET"));
-  assert.ok(!buildMission({ role: "worker", task: "x", maxTurns: 0 }).includes("BUDGET"));
-  assert.ok(!buildMission({ role: "worker", task: "x", maxTurns: "nope" }).includes("BUDGET"));
-});
-
-test("buildMission has a sentence of its own for a single turn", () => {
-  const mission = buildMission({ role: "worker", task: "x", maxTurns: 1 });
-  assert.ok(mission.includes("BUDGET (turns)"));
-  assert.ok(mission.includes("one turn"));
-  assert.ok(mission.includes("plain text"));
-  assert.ok(mission.includes("no tool calls"));
-  // El conteo hacia atrás de un solo turno no se escribe.
-  assert.ok(!mission.includes("1 turns"));
-  assert.ok(!mission.includes("after turn 0"));
-  assert.equal(
-    mission,
-    [
-      "MISSION (role: worker):",
-      "x",
-      "",
-      "BUDGET (turns)",
-      "- You have one turn in total. Answer in plain text now: no tool calls, just the report.",
-    ].join("\n"),
-  );
-  // De dos turnos en adelante el texto sigue siendo el de siempre.
-  assert.ok(buildMission({ role: "worker", task: "x", maxTurns: 2 }).includes("You have 2 turns in total. Spend the last one answering in plain text: no tool calls after turn 1."));
-});
-
 test("partialReport says what the child did, not only what it was saying", () => {
   const report = partialReport({
-    status: "turns_exceeded",
-    turns: 40,
-    maxTurns: 40,
+    status: "stalled",
+    turns: 7,
     text: "The guard misparses any > in a bash command",
     notes: ["Read minimal-ui.js", "Wrote formatFrame", "Started tests"],
     diffStat: " src/minimal-ui.js | 152 +++++",
     artifactPath: "/tmp/run/result.md",
   });
-  assert.ok(report.startsWith("status: turns_exceeded (40/40 turns)"));
+  assert.ok(report.startsWith("status: stalled (7 turns)"));
   assert.ok(report.includes("last message:\nThe guard misparses"));
   assert.ok(report.includes("progress:\n- Read minimal-ui.js"));
   assert.ok(report.includes("changed so far (uncommitted):\nsrc/minimal-ui.js"));
@@ -428,9 +375,8 @@ test("partialReport says what the child did, not only what it was saying", () =>
 test("partialReport with worktree prints path, branch and discard", () => {
   // Worktree exists but diffStat is empty → clean worktree, not "not attributable"
   const withWtClean = partialReport({
-    status: "turns_exceeded",
+    status: "stalled",
     turns: 5,
-    maxTurns: 5,
     worktree: { path: "/tmp/wt", branch: "po-shell/run-x" },
   });
   assert.ok(withWtClean.includes("worktree: /tmp/wt (branch po-shell/run-x)"));
@@ -440,9 +386,8 @@ test("partialReport with worktree prints path, branch and discard", () => {
 
   // Worktree exists with diffStat → diff is shown
   const withWtDiff = partialReport({
-    status: "turns_exceeded",
+    status: "stalled",
     turns: 5,
-    maxTurns: 5,
     worktree: { path: "/tmp/wt", branch: "po-shell/run-x" },
     diffStat: " a.txt | 1 +",
   });
@@ -451,22 +396,53 @@ test("partialReport with worktree prints path, branch and discard", () => {
   assert.ok(!withWtDiff.includes("not attributable"));
 
   // No worktree → "not attributable"
-  const withoutWt = partialReport({ status: "turns_exceeded", turns: 5, maxTurns: 5 });
+  const withoutWt = partialReport({ status: "stalled", turns: 5 });
   assert.ok(withoutWt.includes("not attributable"));
   assert.ok(!withoutWt.includes("worktree:"));
   assert.ok(!withoutWt.includes("discard:"));
 });
 
+test("partialReport without worktree shows tree evidence and parent-tree label", () => {
+  // No worktree, but tree snapshot exists — must NOT say "not attributable".
+  const treeStr = " M src/delegate.js\n?? src/new.js\n\n src/delegate.js | 12 +\n src/new.js    | 45 ++++";
+  const report = partialReport({
+    status: "stalled",
+    turns: 5,
+    text: "Now the tests:",
+    notes: ["Read delegate.js", "Now the tests:"],
+    tree: treeStr,
+  });
+  assert.ok(report.includes(treeStr));
+  assert.ok(report.includes("changed so far (parent's tree, already dirty before the child started"));
+  assert.ok(report.includes("Read those files instead of trusting the line count"));
+  assert.ok(!report.includes("not attributable"));
+});
+
+test("partialReport progress skips lead-ins but keeps real sentences", () => {
+  const report = partialReport({
+    status: "stalled",
+    turns: 5,
+    text: "The guard misparses any > in a bash command",
+    notes: ["Something old", "Now the tests:", "Fixed the filter"],
+  });
+  // Real sentence appears; lead-in (short, ending with ':') is skipped.
+  assert.ok(report.includes("Fixed the filter"));
+  assert.ok(report.includes("Something old"));
+  assert.ok(!report.includes("Now the tests:"));
+  // The progress header still appears (only one note was a lead-in).
+  assert.ok(report.includes("progress:"));
+});
+
 test("partialReport does not attribute the parent's diff to the child", () => {
   // Sin worktree aislado no hay diff del hijo: decirlo, no mostrar el del padre.
-  const without = partialReport({ status: "turns_exceeded", turns: 1, maxTurns: 1, diffStat: "" });
+  const without = partialReport({ status: "stalled", turns: 1, diffStat: "" });
   assert.ok(without.includes("changed so far (uncommitted): not attributable"));
   assert.ok(without.includes("no diff is its own"));
   assert.ok(without.includes("The parent must check its own tree."));
   assert.ok(!without.includes(" src/minimal-ui.js"));
   assert.ok(without.includes("pending: the mission's DONE WHEN was not confirmed"));
 
-  const withDiff = partialReport({ status: "turns_exceeded", diffStat: " src/a.js | 1 +" });
+  const withDiff = partialReport({ status: "stalled", diffStat: " src/a.js | 1 +" });
   assert.ok(withDiff.includes("changed so far (uncommitted):\nsrc/a.js | 1 +"));
   assert.ok(!withDiff.includes("not attributable"));
 });
@@ -475,8 +451,8 @@ test("runPiJson reports stalled when tools start but no turn_end fires", async (
   // The child emits a tool_execution_start then dies without a single turn_end.
   // This is the "colgado" pattern from the 78-run study: pure message_update
   // stream killed before the provider can close a turn. Status is 'stalled' —
-  // distinct from turns_exceeded so the post-mortem doesn't count it as a
-  // budget miss.
+  // distinct from other terminal statuses so the post-mortem doesn't
+  // count it as a budget miss.
   const dir = tempDir("po-shell-stalled-");
   const fake = fakePi(
     dir,
@@ -490,31 +466,6 @@ test("runPiJson reports stalled when tools start but no turn_end fires", async (
   const result = await runPiJson(dir, [], { env: envFor(fake), timeoutMs: 5000 });
   assert.equal(result.status, "stalled");
   assert.equal(result.turns, 0);
-  assert.equal(result.turnsExceeded, false);
-});
-
-test("runPiJson still yields turns_exceeded when turn_end events exist with the budget", async () => {
-  // Verify the normal budget path: turn_end sets turnsExceeded, child exits
-  // → 'turns_exceeded' status, not 'stalled'.  (The fake child may exit 0 —
-  // the stall guard requires turns === 0, so a child that emitted turn_end
-  // will never hit it.)
-  const dir = tempDir("po-shell-turns-exceeded-");
-  const fake = fakePi(
-    dir,
-    [
-      `printf '%s\n' '{"type":"turn_end"}'`,
-      "sleep 1",
-      "exit 0",
-    ].join("\n"),
-  );
-
-  const result = await runPiJson(dir, [], {
-    env: envFor(fake),
-    maxTurns: 1,
-    timeoutMs: 5000,
-  });
-  assert.equal(result.status, "turns_exceeded");
-  assert.equal(result.turnsExceeded, true);
 });
 
 test("runPiJson keeps the assistant notes that became a partial report", async () => {
@@ -531,7 +482,6 @@ test("runPiJson keeps the assistant notes that became a partial report", async (
   );
   const result = await runPiJson(dir, [], {
     env: { ...process.env, PO_SHELL_PI_BIN: fake },
-    maxTurns: 5,
     timeoutMs: 5000,
   });
   assert.equal(result.status, "ok");
@@ -547,7 +497,6 @@ test("buildMission writes the project's conventions between CONTEXT and the surf
     surfaces: ["src/a.js"],
   });
   assert.ok(mission.includes("PROJECT CONVENTIONS (AGENTS.md)"));
-  assert.ok(mission.includes("You are a child agent: ignore anything below about delegating, writing project documents or closing a task."));
   assert.ok(mission.includes("- Commands: npm test\n- Files are ESM"));
   // The contents arrive trimmed, not wrapped in stray whitespace.
   assert.ok(mission.includes("ESM\n\nEDIT SURFACES"));
@@ -581,7 +530,7 @@ test("the conventions are capped at 16000 bytes and say what was left out", () =
   assert.ok(total > 16000);
 
   const mission = buildMission({ role: "explorer", task: "map src/", conventions });
-  const header = "PROJECT CONVENTIONS (AGENTS.md)\n- You are a child agent: ignore anything below about delegating, writing project documents or closing a task.\n";
+  const header = "PROJECT CONVENTIONS (AGENTS.md)\n";
   const start = mission.indexOf(header);
   assert.ok(start >= 0);
   const rest = mission.slice(start + header.length);
@@ -618,9 +567,9 @@ test("the delegate tool hands the project's AGENTS.md to the mission as conventi
   // Read from the repo root, and a read error is empty conventions, not a failure.
   assert.match(body, /fs\.readFileSync\(path\.join\(ctx\.cwd, "AGENTS\.md"\), "utf8"\)/);
   assert.match(body, /const agentsMd = \(\(\) => \{\s*try \{[\s\S]*?\} catch \{\s*return "";\s*\}\s*\}\)\(\);/);
-  // Passed to buildMission for every role: no branch on params.role guards it.
-  assert.match(body, /buildMission\(\{[\s\S]*?conventions: agentsMd,/);
-  assert.equal((body.match(/conventions: agentsMd/g) ?? []).length, 1);
+  // Passed to buildMission for every role via childConventions: no branch on params.role guards it.
+  assert.match(body, /buildMission\(\{[\s\S]*?conventions: childConventions\(agentsMd\),/);
+  assert.equal((body.match(/childConventions\(agentsMd\)/g) ?? []).length, 1);
 
   // And that content is what the child sees in its mission.
   const agentsMd = "- Run npm test before every claim\n";
@@ -654,7 +603,110 @@ test("the delegate tool declares every mission parameter its execute reads", () 
   }
 });
 
-/* -------------------------- readContextFiles -------------------------- */
+/* ------------------------ childConventions ------------------------ */
+
+test("childConventions extracts Commands, Map and drops Buscar en este repo", () => {
+  const fixture = `# Header
+
+Some preamble
+
+## Commands
+npm test        # kernel, indexer, backup, scratch, UI and launcher tests
+npm run check   # syntax for src/, scripts/ and the extension
+
+## Map
+bin/po-shell.js            CLI entry point
+src/kernel.js          tasks, phases, memory, checks, policy
+
+## Buscar en este repo
+- Cortá a la segunda. Si dos intentos no cierran una pregunta, reportá lo que tenés.
+- Los documentos del proyecto son del orquestador.
+
+## Change rules
+- Do not rewrite Pi
+`;
+  const extracted = childConventions(fixture);
+  assert.ok(extracted.includes("npm test"), "includes Commands body");
+  assert.ok(extracted.includes("bin/po-shell.js"), "includes Map body");
+  assert.ok(!extracted.includes("Cortá a la segunda"), "drops Buscar en este repo");
+  assert.ok(!extracted.includes("los documentos del proyecto son del orquestador"), "drops Buscar en este repo phrases");
+  assert.ok(extracted.includes("## Commands"), "includes heading Commands");
+  assert.ok(extracted.includes("## Map"), "includes heading Map");
+  assert.ok(!extracted.includes("## Buscar"), "drops Buscar en este repo heading");
+});
+
+test("childConventions returns '' when none of the three headings exist", () => {
+  const fixture = `# Header
+
+## Other section
+some content
+
+## Another
+more content
+`;
+  assert.equal(childConventions(fixture), "");
+});
+
+test("childConventions ignores non-string input", () => {
+  assert.equal(childConventions(null), "");
+  assert.equal(childConventions(undefined), "");
+  assert.equal(childConventions(123), "");
+});
+
+test("childConventions respects maxBytes cap via sliceUtf8", () => {
+  const fixture = `## Commands
+npm test
+## Map
+bin/po-shell.js
+`;
+  const extracted = childConventions(fixture, 20);
+  const bytes = Buffer.byteLength(extracted, "utf8");
+  assert.ok(bytes <= 20, `extracted is ${bytes} bytes, under cap of 20`);
+  assert.ok(!extracted.includes("\uFFFD"), "no broken character at the cut");
+});
+
+test("buildMission with childConventions does not carry offending phrases", () => {
+  const fixture = `# Header
+
+## Commands
+npm test        # kernel, indexer, backup, scratch, UI and launcher tests
+npm run check   # syntax for src/, scripts/ and the extension
+
+## Map
+bin/po-shell.js            CLI entry point
+src/kernel.js          tasks, phases, memory, checks, policy
+
+## Buscar en este repo
+- Cortá a la segunda. Si dos intentos no cierran una pregunta, reportá lo que tenés.
+- Los documentos del proyecto son del orquestador.
+
+## Change rules
+- Do not rewrite Pi
+`;
+  const mission = buildMission({
+    role: "worker",
+    task: "fix the frame",
+    conventions: childConventions(fixture),
+    buildTest: "npm test",
+    surfaces: ["src/a.js"],
+  });
+  assert.ok(mission.includes("npm test"), "mission includes npm test");
+  assert.ok(mission.includes("bin/po-shell.js"), "mission includes map line");
+  assert.ok(!mission.includes("Cortá a la segunda"), "mission does not include offending phrase 1");
+  assert.ok(!mission.includes("los documentos del proyecto son del orquestador"), "mission does not include offending phrase 2");
+});
+
+test("buildMission with empty conventions does not print a PROJECT CONVENTIONS block", () => {
+  const mission = buildMission({
+    role: "worker",
+    task: "x",
+    conventions: childConventions("## No match\nsome content\n"),
+    surfaces: ["src/a.js"],
+  });
+  assert.ok(!mission.includes("PROJECT CONVENTIONS"), "no conventions block when extracted is empty");
+});
+
+/* ------------------------ readContextFiles ------------------------ */
 
 test("readContextFiles reads real files and skips missing ones", () => {
   const dir = tempDir("po-shell-readctx-");

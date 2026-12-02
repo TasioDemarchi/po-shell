@@ -128,3 +128,26 @@ con ≥10 delegaciones reales:
 
 - D1 — Copiamos la gestión de límites del jefe (gentle-shell) en vez de seguir subiendo techos de turnos: watchdog de silencio, padre sin presupuesto, contrato del hijo aparte del AGENTS.md, y reporte separado del diagnóstico.
 - D2 — Después de U2 no queda techo de turnos, como el jefe: cortan silencio 4 min, tool en vuelo 30 min y deadline absoluto 30 min. Fuera también el techo interno del rol.
+
+## Fase 1 (hecho)
+
+Lo que quedó en el árbol al cerrar la fase:
+
+- **U4 — reporte ≠ diagnóstico.** `treeSnapshot(cwd, surfaces)` captura `git status --porcelain`
+  (tope 15 líneas) y `git diff --stat HEAD` acotado a las surfaces, sin worktree y sin lanzar. El
+  reporte de un corte sin worktree ya no dice "not attributable": trae el árbol del padre etiquetado
+  como tal y los últimos textos del hijo, salteando los preámbulos (`"Now the tests:"`).
+- **U3 — el contrato del hijo.** `childConventions` deja del `AGENTS.md` (8.3 KiB) solo `## Commands`,
+  `## Risky paths` y `## Map`, con tope de 3 KiB: el hijo no recibe más "Cortá a la segunda" ni "los
+  documentos del proyecto son del orquestador". Las dos causas de parada nombradas, la verificación en
+  primer plano y el formato del reporte viven en `prompts/subagents/worker.md`.
+- **U1 — watchdog de silencio.** `runPiJson` re-arma un timer en cada evento: 4 min sin nada
+  (`stalled`), 30 min mientras hay una tool en vuelo, y el deadline absoluto del rol como backstop
+  (worker 30 min, explorer y reviewer 15). El kill va al grupo de procesos: un `bash` nieto ya no
+  sobrevive al hijo.
+- **U2 — no hay techo de turnos.** Fuera `max_turns`/`max_tokens` del schema, fuera `missionFloor`,
+  `budgetCheck` y el techo por rol. `turns_exceeded` desaparece del vocabulario: un corte es `stalled`,
+  `timeout` o `error`. Un hijo con 45 turnos termina ok.
+
+Pendiente de la fase (requiere sesión nueva para que el padre cargue este código): medir con ≥10
+delegaciones y decidir U6 (worktree por worker).

@@ -38,8 +38,7 @@ export const ROLE_RULES = {
     web: true,
     // Reads outside the repo only along the prefixes the mission grants.
     outside: "granted",
-    maxTurns: 24,
-    timeoutSeconds: 420,
+    timeoutSeconds: 900,
   },
   worker: {
     tools: [...READ_TOOLS, "bash", ...WRITE_TOOLS],
@@ -47,8 +46,7 @@ export const ROLE_RULES = {
     bash: true,
     web: false,
     outside: "scratch",
-    maxTurns: 40,
-    timeoutSeconds: 900,
+    timeoutSeconds: 1800,
   },
   reviewer: {
     tools: [...READ_TOOLS, "bash"],
@@ -56,8 +54,7 @@ export const ROLE_RULES = {
     bash: true,
     web: false,
     outside: "scratch",
-    maxTurns: 15,
-    timeoutSeconds: 600,
+    timeoutSeconds: 900,
   },
 };
 
@@ -101,15 +98,13 @@ export function roleTools(role, requested) {
 }
 
 /**
- * Budgets: the role sets the ceiling, the mission may ask for less.
+ * Budgets: the mission may ask for less than the role's ceiling.
  * Not asking means the role's default, never "unlimited".
  */
-export function roleBudgets(role, { maxTurns, maxTokens, timeoutSeconds } = {}) {
+export function roleBudgets(role, { maxTokens, timeoutSeconds } = {}) {
   const rules = roleRules(role);
-  const turns = Math.trunc(Number(maxTurns) || 0);
   const timeout = Math.trunc(Number(timeoutSeconds) || 0);
   return {
-    maxTurns: turns > 0 ? Math.min(turns, rules.maxTurns) : rules.maxTurns,
     maxTokens: Math.trunc(Number(maxTokens) || 0) || 0,
     timeoutSeconds: timeout > 0 ? Math.min(timeout, rules.timeoutSeconds) : rules.timeoutSeconds,
   };
@@ -167,26 +162,6 @@ export function validateMission({ role, task, done, buildTest, surfaces, context
   }
 
   return { ok: errors.length === 0, errors, rules };
-}
-
-/** The budget floor for a mission: at least 3 turns plus a surcharge per context file and done item. */
-export function missionFloor(role, { files = 0, done = 0 } = {}) {
-  const rules = roleRules(role);
-  return Math.min(2 * files + 2 * done + 3, rules.maxTurns);
-}
-
-/** Check whether a requested budget is acceptable for the mission's context. */
-export function budgetCheck(role, { requested = 0, files = 0, done = 0 } = {}) {
-  const rules = roleRules(role);
-  const floor = missionFloor(role, { files, done });
-  if (requested <= 0) return { ok: true, floor, ceiling: rules.maxTurns, message: "" };
-  if (requested >= floor) return { ok: true, floor, ceiling: rules.maxTurns, message: "" };
-  return {
-    ok: false,
-    floor,
-    ceiling: rules.maxTurns,
-    message: `max_turns=${requested} is below the mission floor (${floor} for ${files} context files and ${done} DONE WHEN items). Raise max_turns to at least ${floor} or cut the mission.`,
-  };
 }
 
 /**

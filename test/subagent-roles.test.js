@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import {
   ROLE_RULES,
   SUBAGENT_ROLES,
-  budgetCheck,
   isSubagentRole,
-  missionFloor,
   riskItemDeclared,
   roleAllows,
   roleBudgets,
@@ -60,10 +58,9 @@ test("capabilities: writing is worker-only, web is explorer-only", () => {
 });
 
 test("budgets default to the role and never exceed its ceiling", () => {
-  assert.deepEqual(roleBudgets("explorer"), { maxTurns: 24, maxTokens: 0, timeoutSeconds: 420 });
-  assert.deepEqual(roleBudgets("worker", { maxTurns: 25 }), { maxTurns: 25, maxTokens: 0, timeoutSeconds: 900 });
-  assert.equal(roleBudgets("worker", { maxTurns: 500 }).maxTurns, 40, "the role owns the ceiling");
-  assert.equal(roleBudgets("worker", { timeoutSeconds: 7200 }).timeoutSeconds, 900);
+  assert.deepEqual(roleBudgets("explorer"), { maxTokens: 0, timeoutSeconds: 900 });
+  assert.deepEqual(roleBudgets("worker"), { maxTokens: 0, timeoutSeconds: 1800 });
+  assert.equal(roleBudgets("worker", { timeoutSeconds: 7200 }).timeoutSeconds, 1800);
   assert.equal(roleBudgets("reviewer", { maxTokens: 20000 }).maxTokens, 20000);
 });
 
@@ -89,6 +86,10 @@ test("a worker mission needs done, build_test and surfaces", () => {
   assert.match(validateMission({ ...workerMission, buildTest: "  " }).errors[0], /needs `build_test`/);
   assert.match(validateMission({ ...workerMission, surfaces: [] }).errors[0], /needs `surfaces`/);
 });
+
+/* -------------------------- missionFloor — removed -------------------------- */
+
+/* -------------------------- budgetCheck — removed -------------------------- */
 
 test("every role declares what finished looks like", () => {
   assert.match(validateMission({ role: "explorer", task: "Map the upload flow" }).errors[0], /an explorer needs `done`/);
@@ -139,52 +140,6 @@ test("one delegation returns every problem at once, not the first", () => {
   const result = validateMission({ role: "worker", task: "short" });
   assert.equal(result.ok, false);
   assert.ok(result.errors.length >= 4, `expected several errors, got ${result.errors.join(" | ")}`);
-});
-
-/* -------------------------- missionFloor -------------------------- */
-
-test("missionFloor: 0 files + 0 done → 3", () => {
-  assert.equal(missionFloor("worker", { files: 0, done: 0 }), 3);
-  assert.equal(missionFloor("explorer", { files: 0, done: 0 }), 3);
-  assert.equal(missionFloor("reviewer", { files: 0, done: 0 }), 3);
-});
-
-test("missionFloor: 3 files + 2 done → 13", () => {
-  assert.equal(missionFloor("worker", { files: 3, done: 2 }), 13);
-});
-
-test("missionFloor caps at the role ceiling", () => {
-  // 2*20 + 2*10 + 3 = 66, but worker ceiling is 40
-  assert.equal(missionFloor("worker", { files: 20, done: 10 }), 40);
-  // explorer ceiling is 24
-  assert.equal(missionFloor("explorer", { files: 10, done: 5 }), 24);
-});
-
-/* -------------------------- budgetCheck -------------------------- */
-
-test("budgetCheck: requested 0 → ok", () => {
-  const result = budgetCheck("worker", { requested: 0, files: 2, done: 1 });
-  assert.equal(result.ok, true);
-  assert.equal(result.floor, 9); // 2*2 + 2*1 + 3
-});
-
-test("budgetCheck: requested below floor → ok=false with message", () => {
-  const result = budgetCheck("worker", { requested: 3, files: 2, done: 1 });
-  assert.equal(result.ok, false);
-  assert.equal(result.floor, 9);
-  assert.ok(result.message.includes("below the mission floor"));
-  assert.ok(result.message.includes("2 context files"));
-  assert.ok(result.message.includes("1 DONE WHEN"));
-  assert.ok(result.message.includes("Raise max_turns to at least 9"));
-});
-
-test("budgetCheck: requested >= floor → ok", () => {
-  const ok10 = budgetCheck("worker", { requested: 10, files: 2, done: 1 });
-  assert.equal(ok10.ok, true);
-  const okFloor = budgetCheck("worker", { requested: 9, files: 2, done: 1 });
-  assert.equal(okFloor.ok, true);
-  const okOver = budgetCheck("worker", { requested: 100, files: 2, done: 1 });
-  assert.equal(okOver.ok, true);
 });
 
 /* -------------------------- riskItemDeclared -------------------------- */
