@@ -45,7 +45,7 @@ import { memoryAction, taskAction } from "../src/tool-defaults.js";
 import { PACKAGE_ROOT } from "../src/shell.js";
 import { mutatingCommand } from "../src/policy.js";
 import { semanticConfig } from "../src/semantic.js";
-import { cacheHit, hintRows, planLines, sessionMetrics, statsLines, evaluateHints, hitRateRing } from "../src/stats.js";
+import { cacheHit, hintAlert, hintRows, planLines, sessionMetrics, statsLines, evaluateHints, hitRateRing } from "../src/stats.js";
 import { windowFrame, windowWidth } from "../src/window.js";
 import { askOptions, isFollowUp } from "../src/decisions.js";
 import { looksUnfilled } from "../src/scaffold.js";
@@ -205,13 +205,10 @@ export default function poShellExtension(pi: ExtensionAPI) {
 
   /* ------------------------- hint state (session memory) ----------------- */
 
-  /** Per-signal last-seen level and whether that level was already shown. */
-  let hintCtxLevel = "ok";
-  let hintCtxShown = false;
-  let hintCacheLevel = "ok";
-  let hintCacheShown = false;
-  let hintCompactionLevel = "ok";
-  let hintCompactionShown = false;
+  /** Per-signal last-announced level; a drop re-arms the signal. */
+  let hintCtxAlerted = "ok";
+  let hintCacheAlerted = "ok";
+  let hintCompactionAlerted = "ok";
   /** Compaction counter accumulated from session_compact events. */
   let hintCompactionCount = 0;
   /** Ring buffer of last 5 per-turn hit rates for repeated-invalidation. */
@@ -536,6 +533,20 @@ export default function poShellExtension(pi: ExtensionAPI) {
     return new Box(0, 1, (t) => theme.bg("customMessageBg", t), ...tinted.map((s: string) => new Text(s, 0, 0)));
   });
 
+  /** The alert as a TUI entry: it never reaches the model (D6). */
+  pi.registerEntryRenderer("po-shell-hint", (entry: any, _options: any, theme: any) => {
+    const level = String(entry?.data?.level ?? "warn");
+    const text = String(entry?.data?.text ?? "");
+    const role = hintLevelRole(level);
+    const width = Math.max(60, Math.min(120, process.stdout.columns || 80));
+    const block = hintBlock(level, text, width, { muted: false });
+    // Children go in with addChild: a Box built with them in the constructor
+    // paints nothing as an entry renderer, and Pi swallows the failure.
+    const box = new Box(0, 1, (t: string) => theme.bg("customMessageBg", t));
+    for (const line of block.lines) box.addChild(new Text(theme.fg(role, line), 0, 0));
+    return box;
+  });
+
   /** Reap expired/killed spawns from the live session ledger every REAPER_INTERVAL_MS. */
   function startReaper() {
     if (reaperTimer) return; // already running
@@ -605,13 +616,10 @@ export default function poShellExtension(pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     minimal = uiMode(process.env) === "minimal";
     applyUi(ctx);
-    // Reset hint state on session restart: levels and shown flags.
-    hintCtxLevel = "ok";
-    hintCtxShown = false;
-    hintCacheLevel = "ok";
-    hintCacheShown = false;
-    hintCompactionLevel = "ok";
-    hintCompactionShown = false;
+    // Reset hint state on session restart.
+    hintCtxAlerted = "ok";
+    hintCacheAlerted = "ok";
+    hintCompactionAlerted = "ok";
     hintCompactionCount = 0;
     // Store a reference to ctx.ui for reaper notifications (guarded mutable).
     lastCtx = ctx;
@@ -2052,6 +2060,7 @@ export default function poShellExtension(pi: ExtensionAPI) {
       if (total > 0) {
         hitRateRingBuffer.push((cacheRead / total) * 100);
       }
+      maybeAlertHints(ctx);
     } catch {
       // El ledger no debe romper el loop del agente.
     }
@@ -2069,6 +2078,38 @@ export default function poShellExtension(pi: ExtensionAPI) {
       });
     } catch {
       // Hint evaluation must not block rendering.
+    }
+  }
+
+  /** One alert per escalation, shown where the measurement is fresh (D6). */
+  function maybeAlertHints(ctx: any) {
+    try {
+      evaluateAndStoreHintLevels(ctx);
+      if (!hintLevels) return;
+      const order = ["ok", "notice", "warn", "urgent"];
+      const crossed: { level: string; text: string }[] = [];
+
+      const ctxAlert = hintAlert(hintLevels.ctx.level, hintCtxAlerted);
+      hintCtxAlerted = ctxAlert.alerted;
+      if (ctxAlert.fire) crossed.push(hintLevels.ctx);
+
+      const cacheAlert = hintAlert(hintLevels.cache.level, hintCacheAlerted);
+      hintCacheAlerted = cacheAlert.alerted;
+      if (cacheAlert.fire) crossed.push(hintLevels.cache);
+
+      const compactionAlert = hintAlert(hintLevels.compaction.level, hintCompactionAlerted);
+      hintCompactionAlerted = compactionAlert.alerted;
+      if (compactionAlert.fire) crossed.push(hintLevels.compaction);
+
+      if (!crossed.length) return;
+      // Only the highest severity shows; the others stay announced.
+      let best = crossed[0];
+      for (const signal of crossed) {
+        if (order.indexOf(signal.level) > order.indexOf(best.level)) best = signal;
+      }
+      pi.appendEntry("po-shell-hint", { level: best.level, text: best.text });
+    } catch {
+      // Hint evaluation must never block the agent.
     }
   }
 
@@ -2136,66 +2177,11 @@ export default function poShellExtension(pi: ExtensionAPI) {
         ].join("\n")
       : "";
 
-    // Evaluate hint signals once, store levels for footer rendering.
-    evaluateAndStoreHintLevels(ctx);
-
-    // Per-signal crossing check: fire one alert at the highest-severity signal.
-    const levelOrder = ["ok", "notice", "warn", "urgent"];
-    let alertText: string | null = null;
-    let bestSignal: { level: string; text: string } | null = null;
-    try {
-      // Check each signal independently for level increase.
-      const ctxCrossed =
-        levelOrder.indexOf(hintLevels!.ctx.level) > levelOrder.indexOf(hintCtxLevel) && !hintCtxShown;
-      const cacheCrossed =
-        levelOrder.indexOf(hintLevels!.cache.level) > levelOrder.indexOf(hintCacheLevel) &&
-        !hintCacheShown;
-      const compactionCrossed =
-        hintLevels!.compaction.level !== hintCompactionLevel && !hintCompactionShown;
-
-      // Collect fired signals and pick the highest severity.
-      const crossedSignals: { level: string; text: string }[] = [];
-      if (ctxCrossed) {
-        crossedSignals.push(hintLevels!.ctx);
-        hintCtxShown = true;
-      }
-      if (cacheCrossed) {
-        crossedSignals.push(hintLevels!.cache);
-        hintCacheShown = true;
-      }
-      if (compactionCrossed) {
-        crossedSignals.push(hintLevels!.compaction);
-        hintCompactionShown = true;
-      }
-      if (crossedSignals.length > 0) {
-        // Pick the highest severity among fired signals.
-        bestSignal = crossedSignals[0];
-        for (let i = 1; i < crossedSignals.length; i++) {
-          if (levelOrder.indexOf(crossedSignals[i].level) > levelOrder.indexOf(bestSignal!.level)) {
-            bestSignal = crossedSignals[i];
-          }
-        }
-        alertText = bestSignal.text;
-      }
-
-      // Update stored levels after processing.
-      hintCtxLevel = hintLevels!.ctx.level;
-      hintCacheLevel = hintLevels!.cache.level;
-      hintCompactionLevel = hintLevels!.compaction.level;
-    } catch {
-      // Hint evaluation must never block the agent.
-    }
+    // Evaluate hint signals once, store levels for footer rendering and alert if needed.
+    maybeAlertHints(ctx);
 
     const parts = [content, directiveBlock, pendingCheckpoint].filter(Boolean);
     pendingCheckpoint = "";
-    if (alertText) {
-      pi.sendMessage({
-        customType: "po-shell-hint",
-        content: alertText,
-        display: true,
-        details: { level: bestSignal!.level },
-      });
-    }
     if (!parts.length) return undefined;
     return {
       message: {

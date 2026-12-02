@@ -10,6 +10,7 @@ import {
   statsLines,
   evaluateHints,
   hintRows,
+  hintAlert,
   hitRateRing,
   CTX_OK,
   CTX_NOTICE,
@@ -380,4 +381,104 @@ test("hintRows has no ANSI escapes (color is a theme role)", () => {
   for (const row of rows) {
     assert.ok(!/\u001b\[/.test(row.text), `row contains escape: ${JSON.stringify(row.text)}`);
   }
+});
+
+/* ---------------------------- hintAlert ---------------------------- */
+
+test("hintAlert fires on every escalation once: ok→notice", () => {
+  let alerted = "ok";
+  let r = hintAlert("notice", alerted);
+  assert.equal(r.fire, true);
+  assert.equal(r.alerted, "notice");
+  alerted = r.alerted;
+
+  // Same level does not fire again.
+  r = hintAlert("notice", alerted);
+  assert.equal(r.fire, false);
+  assert.equal(r.alerted, "notice");
+  alerted = r.alerted;
+
+  r = hintAlert("notice", alerted);
+  assert.equal(r.fire, false);
+  assert.equal(r.alerted, "notice");
+});
+
+test("hintAlert fires on every escalation once: notice→warn→urgent", () => {
+  let alerted = "ok";
+  let r = hintAlert("warn", alerted);
+  assert.equal(r.fire, true);
+  assert.equal(r.alerted, "warn");
+  alerted = r.alerted;
+
+  r = hintAlert("warn", alerted);
+  assert.equal(r.fire, false);
+  alerted = r.alerted;
+
+  r = hintAlert("urgent", alerted);
+  assert.equal(r.fire, true);
+  assert.equal(r.alerted, "urgent");
+  alerted = r.alerted;
+});
+
+test("hintAlert full chain: ok→notice→warn→urgent all fire once", () => {
+  let alerted = "ok";
+  const sequence = ["notice", "warn", "urgent"];
+  for (const level of sequence) {
+    const r = hintAlert(level, alerted);
+    assert.equal(r.fire, true, `escalation to ${level} should fire`);
+    assert.equal(r.alerted, level);
+    alerted = r.alerted;
+  }
+  // No more fires until a drop.
+  for (const level of sequence) {
+    const r = hintAlert(level, alerted);
+    assert.equal(r.fire, false, `repeat ${level} should not fire`);
+  }
+});
+
+test("hintAlert: drop re-arms the signal", () => {
+  let alerted = "warn";
+  // Drop to ok does not fire.
+  let r = hintAlert("ok", alerted);
+  assert.equal(r.fire, false);
+  assert.equal(r.alerted, "ok");
+  alerted = r.alerted;
+
+  // Now climbing back from ok should fire.
+  r = hintAlert("notice", alerted);
+  assert.equal(r.fire, true);
+  assert.equal(r.alerted, "notice");
+  alerted = r.alerted;
+
+  r = hintAlert("warn", alerted);
+  assert.equal(r.fire, true);
+  assert.equal(r.alerted, "warn");
+});
+
+test("hintAlert: drop straight to lower level never fires", () => {
+  let alerted = "urgent";
+  let r = hintAlert("ok", alerted);
+  assert.equal(r.fire, false);
+  assert.equal(r.alerted, "ok");
+  alerted = r.alerted;
+
+  r = hintAlert("notice", alerted);
+  assert.equal(r.fire, true); // ok→notice fires because alerted is now ok
+  assert.equal(r.alerted, "notice");
+});
+
+test("hintAlert: unknown levels count as ok", () => {
+  let r = hintAlert("unknown_level", "ok");
+  assert.equal(r.fire, false);
+  assert.equal(r.alerted, "ok");
+
+  r = hintAlert("ok", "unknown_level");
+  assert.equal(r.fire, true);
+  assert.equal(r.alerted, "ok");
+});
+
+test("hintAlert: default alerted is ok", () => {
+  const r = hintAlert("notice");
+  assert.equal(r.fire, true);
+  assert.equal(r.alerted, "notice");
 });

@@ -80,7 +80,7 @@ cuerpo real del documento citado:
 
 ### Visual (D2 b/d)
 
-- **Hint de alerta**: mensaje del harness, negrita centrada al ancho entre dos
+- **Hint de alerta**: entry de TUI (D6), negrita centrada al ancho entre dos
   rules con el color del nivel, `⚠` y sin `ctrl+o`. Un disparo por cruce de
   umbral; a la vez solo el hint de mayor prioridad; sin hint para cold cache.
 - **Footer**: `ctx` y `cache` coloreados del nivel (semántico del theme:
@@ -131,6 +131,22 @@ cuerpo real del documento citado:
    `.role` tiraba, que Pi traga pintando la fila nativa. Verificado en pty real
    (tmux, 100 y 130 columnas): 52 columnas de ancho, todas las filas parejas,
    sin `…`, centrada y del ancho del contenido también en 130.
+6. Aviso de alerta (task #94, D6): el cruce se decidía con
+   `nivel > anterior && !hintCtxShown`, y `hintCtxShown` se ponía en true en el
+   primer aviso sin resetearse hasta `session_start`. Una sesión nueva gastaba
+   su único aviso de ctx en el escalón de 30% y el warn de 50% quedaba mudo
+   aunque el footer se pintara amarillo (el footer pinta el nivel, no el
+   aviso). Ahora el estado es «último nivel avisado» por señal y la regla vive
+   en `hintAlert` (src/stats.js): avisa al escalar sobre lo ya avisado y se
+   re-arma cuando el nivel baja, así también vuelve a avisar después de una
+   compactación. El cruce se evalúa en `message_end` (medición fresca) y en
+   `before_agent_start`, ambos por el mismo helper. La entrega pasó de
+   `pi.sendMessage` a `pi.appendEntry` + `registerEntryRenderer`: aparece en el
+   momento, no entra al contexto del modelo y no lo interrumpe; el renderer del
+   mensaje se queda para las sesiones viejas. En pty real con la copia literal
+   del renderer: `Box` con hijos por constructor no pinta nada como entry (Pi
+   traga el fallo, la entry queda en blanco) y con `addChild` pinta el bloque
+   completo, warn en amarillo y urgent en rojo.
 
 ## Decisions
 
@@ -139,3 +155,4 @@ cuerpo real del documento citado:
 - D3 — Movida a su propia feature doc: docs/features/no-orphan-spawns.md (registro + kill al cerrar la sesión).
 - D4 — D4: el hit ~87% es expected behavior — el harness no rompe el prefijo cacheable; el hit global baja por turnos fríos (pausas >TTL y post-compaction, 56% del uncached) y la cola per-turn (~1.7-6.5k según sesión). No se corrige nada; el trigger cache <90% ya implementado es la señal correcta; la doc docs/features/cache-hit-87.md queda como referencia.
 - D5 — /hints deja los bloques pre-enmarcados y abre la ventana de `openWindow` como /usage y /plan, con una fila por señal (`context`, `cache`, `compact`), icono de severidad y color por nivel (ok dim, notice accent, warn warning, urgent error). Supera el «marco igual a la alerta pero atenuado» de D2d.
+- D6 — El hint de alerta se muestra en el momento del cruce como entry de TUI (`appendEntry` + `registerEntryRenderer`): aparece ya, no entra al contexto del modelo y no interrumpe el run. El aviso dejó de ser un mensaje (`pi.sendMessage`) y el renderer del mensaje se queda solo para las sesiones viejas.

@@ -231,6 +231,35 @@ export function cacheHit(tokens = {}) {
   return (cached / total) * 100;
 }
 
+/** Severity order used by the alert rule; anything unknown counts as "ok". */
+const HINT_ORDER = ["ok", "notice", "warn", "urgent"];
+
+/**
+ * Whether a signal deserves a new alert.
+ *
+ * Fires when the level is above the last one announced, so every escalation
+ * (ok→notice, notice→warn, warn→urgent) alerts exactly once; a drop re-arms the
+ * signal, so climbing back after a compaction alerts again.
+ *
+ * @param {string} currentLevel
+ * @param {string} [alertedLevel="ok"] – last level this signal announced
+ * @returns {{ fire: boolean, alerted: string }}
+ */
+export function hintAlert(currentLevel, alertedLevel = "ok") {
+  const rank = (level) => {
+    const index = HINT_ORDER.indexOf(String(level));
+    return index < 0 ? -1 : index;
+  };
+  const current = rank(currentLevel);
+  const alerted = rank(alertedLevel);
+  if (current > alerted) return { fire: true, alerted: HINT_ORDER[current] };
+  if (current < alerted) {
+    const outLevel = current >= 0 ? HINT_ORDER[current] : HINT_ORDER[0];
+    return { fire: false, alerted: outLevel };
+  }
+  return { fire: false, alerted: alertedLevel };
+}
+
 function splitRoles(byRole) {
   const groups = Array.isArray(byRole) ? byRole : [];
   const orchestrator = groups.find((group) => group?.key === "orchestrator");
