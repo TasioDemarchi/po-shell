@@ -138,6 +138,7 @@ sube: llegar a `high` a mitad de task re-arma la aprobación (`docs/features/ris
 | Delegación: ¿opcional o siempre obligatoria? | Hoy el perfil sale del riesgo (`inline` en `low`). Pregunta: ¿`delegate-writes` obligatorio siempre? A favor: el padre deja de gastar contexto explorando (pasó hoy: 13 puntos). En contra: ceremonia y créditos en cambios triviales. Decidir con números de una semana de tasks (perfil, créditos, contexto), no con impresión. Ver si el contador de descubrimiento alcanza como aviso. |
 | Replanteo de delegación | Etapa 2 de la web, opcional: `web_search` con proveedor por env var. `web_fetch` ya está. Ver `docs/features/explorer-web.md`. |
 | Gate de memoria en `delivered` | Hoy el aviso de memoria es un nudge. Si no alcanza, `delivered` en `medium`/`high` exige una memoria o un `D#` posterior a `implementing`. Ver `docs/features/state-nudges.md`. |
+| Portes del jefe, por criticidad | Plan de portes de gentle-shell en cuatro tandas (fricción, kernel, forma, decisiones). El análisis que los justifica está en `docs/jefe-comparativa.md`; el plan, con unidades, superficies, tests y costo, en `docs/ports-jefe.md`. No hay tarea creada: pendientes tres decisiones del humano. |
 | Servidor MCP | Exponer el kernel a Claude Code/Codex y otros clientes. |
 | Sandbox del SO | bubblewrap/seatbelt/contenedor + egress allowlist. |
 | Evals del arnés | Set más amplio que el bench de 3 tareas. |
