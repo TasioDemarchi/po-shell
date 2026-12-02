@@ -54,6 +54,20 @@ test("windowWidth is the content, not the terminal", () => {
   assert.equal(windowWidth({ min: 20 }), 24, "the floor is configurable");
 });
 
+test("windowFrame appends one body spacer before the hint row", () => {
+  const rows = windowFrame({ title: "x", body: ["a", "b"], hint: "esc close", width: 30 });
+  const bodyRows = rows.filter((row) => row.kind === "body");
+  // One body row per input line, plus the empty spacer.
+  assert.equal(bodyRows.length, 2 + 1, "body.length + 1 body rows");
+  // The last body row is the spacer: nothing visible between the two vertical borders.
+  const spacer = bodyRows.at(-1);
+  assert.equal(spacer.text.slice(2, -2).trim(), "", "spacer inner is empty (all spaces)");
+  // The spacer sits immediately before the hint row.
+  const spacerIndex = rows.indexOf(spacer);
+  const hintRow = rows.find((row) => row.kind === "hint");
+  assert.equal(rows[spacerIndex + 1], hintRow, "spacer is directly before the hint row");
+});
+
 test("windowFrame at the needed width fits the content exactly", () => {
   const body = ["plan     6387.7cr left · renews (19d)", "period   612.3cr"];
   const width = windowWidth({ title: "plan", body, hint: "esc close" });

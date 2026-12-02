@@ -1088,6 +1088,11 @@ const HINT_ICONS = {
   urgent: "⚠",
 };
 
+/** Return the severity icon for a level; "?" for unknown. */
+export function hintIcon(level) {
+  return HINT_ICONS[level] ?? "?";
+}
+
 /** Theme role per level (maps signal levels to Pi theme colors). */
 const HINT_ROLES = {
   ok: "success",
@@ -1116,7 +1121,7 @@ const HINT_ROLES = {
  */
 export function hintBlock(level, text, width, options = {}) {
   const muted = options.muted === true;
-  const icon = HINT_ICONS[level] ?? "?";
+  const icon = hintIcon(level);
   const textStr = String(text ?? "").trim();
 
   // Icon prefix: muted always shows the severity icon; non-muted only for

@@ -2,7 +2,7 @@
 // it went. Pure, so the numbers can be tested without a session. Chrome in
 // English, task titles and paths as they are.
 
-import { creditLabel } from "./minimal-ui.js";
+import { creditLabel, hintIcon } from "./minimal-ui.js";
 
 const LABEL = 8;
 
@@ -200,6 +200,26 @@ function evaluateCompaction(count) {
   if (n < COMPACTION_WARN) return { level: "ok", text: "nothing to do" };
   if (n < COMPACTION_URGENT) return { level: "warn", text: "3 compactions · quality degrades · close the topic" };
   return { level: "urgent", text: "5 compactions · new session · decisions, not history" };
+}
+
+/**
+ * `/hints` as window rows: one per signal, label column left, icon per level.
+ * The window decides the width; these rows carry no rules and no escapes.
+ *
+ * @param {{ctx: {level, text}, cache: {level, text}, compaction: {level, text}}} hints
+ *   – the object `evaluateHints` returns
+ * @returns {{ level: string, text: string }[]}
+ */
+export function hintRows(hints = {}) {
+  const signals = [
+    ["context", hints.ctx],
+    ["cache", hints.cache],
+    ["compact", hints.compaction],
+  ];
+  return signals.map(([label, signal]) => {
+    const level = String(signal?.level ?? "ok");
+    return { level, text: `${hintIcon(level)} ${row(label, String(signal?.text ?? ""))}` };
+  });
 }
 
 /** Cache reads over everything the prompt was paid for, as a percentage. */

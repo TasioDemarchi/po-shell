@@ -87,10 +87,12 @@ cuerpo real del documento citado:
   `ok/dim`, azul `notice`, amarillo `warn`, rojo `urgent`), sincronizados con
   el hint por una única función de evaluación. El color se aplica **antes** del
   layout, así que cualquier medida de ancho (textWidth) ignora los escapes.
-- **`/hints`**: siempre tres bloques completos (ctx, cache, compactaciones),
-  mensaje por estado incluso en verde («no hace falta nada»), iconos por
-  severidad (`✓ ok`, `ℹ notice`, `⚠ warn/urgent`), marco igual a la alerta pero
-  atenuado. El texto enseña la escala: cada bloque nombra su umbral.
+- **`/hints`**: ventana de `openWindow` como `/usage` y `/plan` (D5), una fila
+  por señal (`context`, `cache`, `compact`), mensaje por estado incluso en
+  verde («nothing to do»), iconos por severidad (`✓ ok`, `ℹ notice`,
+  `⚠ warn/urgent`) y rol del theme por fila (`ok/dim`, `notice/accent`,
+  `warn/warning`, `urgent/error`). El texto enseña la escala: cada fila nombra
+  su umbral.
 - **Estado**: niveles y «ya avisado» en memoria de sesión (como
   `sessionCredits`), sin persistencia en disco.
 
@@ -113,7 +115,22 @@ cuerpo real del documento citado:
    ella; test de regresión con partes ya coloreadas en test/minimal-ui.test.js.
    Verificado en pty real (tmux, 100 columnas): con `cache` y `ctx` coloreados
    la línea mide 100 y el bloque derecho queda pegado al borde; el medidor
-   viejo reportaba 121 para esa misma fila.
+   viejo reportaba 121 para esa misma fila. La ventana por fila llega en D5.
+5. Ventana de `/hints` (task #93, D5): el comando armaba sus tres bloques con
+   `hintBlock` al ancho de terminal y después los enmarcaba otra vez con
+   `windowFrame`, que corta a `inner = min(width-4, 96)`. Con 100 columnas el
+   body medía 100, el inner quedaba en 94 y cada regla pre-dibujada salía
+   cortada con `…` dentro de un segundo marco; encima todo iba con
+   `theme.fg("dim")` sobre la fila entera, así que el `kind` se ignoraba y el
+   título perdía el acento. Ahora `/hints` llama a `openWindow` como `/usage` y
+   `/plan`, con `hintRows` (puro, en src/stats.js) devolviendo una fila por
+   señal y `openWindow` aceptando filas `{text, role}` para pintar el rol del
+   theme sin escapes. `windowFrame` cierra el body con una fila vacía de
+   `kind: "body"` (el separador antes del `esc close`), así que el render
+   consume rol solo mientras queden filas: sin eso el contador se pasaba y
+   `.role` tiraba, que Pi traga pintando la fila nativa. Verificado en pty real
+   (tmux, 100 y 130 columnas): 52 columnas de ancho, todas las filas parejas,
+   sin `…`, centrada y del ancho del contenido también en 130.
 
 ## Decisions
 
@@ -121,3 +138,4 @@ cuerpo real del documento citado:
 - D2 — Diseño de triggers cerrado y aprobado: (a) escala ctx verde <30 / azul 30-50 / amarillo 50-70 / rojo ≥70; cache dim ≥90, amarillo <90 estable, rojo por invalidación repetida, cold cache sin color; (b) hint como mensaje del harness (negrita centrada, rules con color de alerta, sin ctrl+o, un disparo por cruce, solo el de mayor prioridad); (c) footer ctx/cache coloreado sincronizado por la misma evaluación; (d) comando /hints que devuelve siempre 3 bloques (ctx, cache, compactaciones) con mensaje por estado incluso en verde, iconos por severidad (✓/ℹ/⚠), estilo atenuado respecto de la alerta; (e) estado de hints en memoria de sesión; (f) compactaciones como señal propia: amarillo ≥3, rojo ≥5.
 - D3 — Movida a su propia feature doc: docs/features/no-orphan-spawns.md (registro + kill al cerrar la sesión).
 - D4 — D4: el hit ~87% es expected behavior — el harness no rompe el prefijo cacheable; el hit global baja por turnos fríos (pausas >TTL y post-compaction, 56% del uncached) y la cola per-turn (~1.7-6.5k según sesión). No se corrige nada; el trigger cache <90% ya implementado es la señal correcta; la doc docs/features/cache-hit-87.md queda como referencia.
+- D5 — /hints deja los bloques pre-enmarcados y abre la ventana de `openWindow` como /usage y /plan, con una fila por señal (`context`, `cache`, `compact`), icono de severidad y color por nivel (ok dim, notice accent, warn warning, urgent error). Supera el «marco igual a la alerta pero atenuado» de D2d.

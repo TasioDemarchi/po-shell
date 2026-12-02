@@ -9,6 +9,7 @@ import {
   sessionMetrics,
   statsLines,
   evaluateHints,
+  hintRows,
   hitRateRing,
   CTX_OK,
   CTX_NOTICE,
@@ -295,4 +296,88 @@ test("hitRateRing handles zero and null gracefully", () => {
   ring.push(null);
   ring.push(undefined);
   assert.deepEqual(ring.values(), [0, 0, 0]);
+});
+
+/* ---------------------------- hintRows ---------------------------- */
+
+test("hintRows returns three rows in context, cache, compact order", () => {
+  const hints = evaluateHints({
+    ctxPercent: 60,
+    cacheStats: { cached: 80, input: 20 },
+    compactionCount: 3,
+    recentRates: [95, 92, 85],
+  });
+  const rows = hintRows(hints);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].level, "warn"); // ctx at 60 → warn
+  assert.equal(rows[1].level, "warn"); // cache invalidating → warn
+  assert.equal(rows[2].level, "warn"); // 3 compactions → warn
+});
+
+test("hintRows ok row starts with ✓, notice with ℹ, warn/urgent with ⚠", () => {
+  const hints = evaluateHints({ ctxPercent: 0, cacheStats: { cached: 100, input: 0 }, compactionCount: 0 });
+  const rows = hintRows(hints);
+  assert.ok(rows[0].text.startsWith("✓ "), `context ok: ${rows[0].text}`);
+  assert.ok(rows[1].text.startsWith("✓ "), `cache ok: ${rows[1].text}`);
+  assert.ok(rows[2].text.startsWith("✓ "), `compact ok: ${rows[2].text}`);
+
+  // notice
+  const notice = evaluateHints({ ctxPercent: 40, cacheStats: { cached: 100, input: 0 }, compactionCount: 0 });
+  const noticeRows = hintRows(notice);
+  assert.ok(noticeRows[0].text.startsWith("ℹ "), `context notice: ${noticeRows[0].text}`);
+
+  // warn – 3+ recent rates below 90% → cache warns
+  const warn = evaluateHints({
+    ctxPercent: 60,
+    cacheStats: { cached: 80, input: 20 },
+    compactionCount: 3,
+    recentRates: [95, 92, 85],
+  });
+  const warnRows = hintRows(warn);
+  assert.ok(warnRows[0].text.startsWith("⚠ "), `context warn: ${warnRows[0].text}`);
+  assert.ok(warnRows[1].text.startsWith("⚠ "), `cache warn: ${warnRows[1].text}`);
+  assert.ok(warnRows[2].text.startsWith("⚠ "), `compact warn: ${warnRows[2].text}`);
+
+  // urgent
+  const urgent = evaluateHints({
+    ctxPercent: 80,
+    cacheStats: { cached: 0, input: 100 },
+    compactionCount: 6,
+    recentRates: [70, 60],
+  });
+  const urgentRows = hintRows(urgent);
+  assert.ok(urgentRows[0].text.startsWith("⚠ "), `context urgent: ${urgentRows[0].text}`);
+  assert.ok(urgentRows[1].text.startsWith("⚠ "), `cache urgent: ${urgentRows[1].text}`);
+  assert.ok(urgentRows[2].text.startsWith("⚠ "), `compact urgent: ${urgentRows[2].text}`);
+});
+
+test("hintRows aligns the message column across all three rows", () => {
+  const hints = evaluateHints({
+    ctxPercent: 60,
+    cacheStats: { cached: 80, input: 20 },
+    compactionCount: 3,
+    recentRates: [95, 92, 85],
+  });
+  const rows = hintRows(hints);
+  const texts = [hints.ctx.text, hints.cache.text, hints.compaction.text];
+  // "icon space label(8) space" → the message always starts at the same column.
+  rows.forEach((row, index) => {
+    assert.equal(row.text.slice(11), texts[index], `row ${index}: "${row.text}"`);
+  });
+});
+
+test("hintRows has no pre-drawn rules (no ─)", () => {
+  const hints = evaluateHints({ ctxPercent: 60, cacheStats: { cached: 80, input: 20 }, compactionCount: 3, recentRates: [95, 92, 85] });
+  const rows = hintRows(hints);
+  for (const row of rows) {
+    assert.ok(!row.text.includes("─"), `row contains rule character: ${row.text}`);
+  }
+});
+
+test("hintRows has no ANSI escapes (color is a theme role)", () => {
+  const hints = evaluateHints({ ctxPercent: 60, cacheStats: { cached: 80, input: 20 }, compactionCount: 3, recentRates: [95, 92, 85] });
+  const rows = hintRows(hints);
+  for (const row of rows) {
+    assert.ok(!/\u001b\[/.test(row.text), `row contains escape: ${JSON.stringify(row.text)}`);
+  }
 });

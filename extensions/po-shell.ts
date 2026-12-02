@@ -869,7 +869,9 @@ export default function poShellExtension(pi: ExtensionAPI) {
           let bodyIndex = 0;
           for (const row of frame) {
             if (row.kind === "body") {
-              const role = rows[bodyIndex++].role;
+              // `windowFrame` closes the body with one empty body row: the spacer before
+              // the hint. It has no entry of its own in `rows`, so it is painted plain.
+              const role = bodyIndex < rows.length ? rows[bodyIndex++].role : "text";
               rendered.push(theme.fg(role, row.text));
             } else {
               rendered.push(theme.fg(row.kind === "border" || row.kind === "hint" ? "dim" : "text", row.text));
