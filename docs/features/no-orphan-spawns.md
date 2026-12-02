@@ -37,6 +37,31 @@ agente no se tocan.
 - Cerrarle bien la elegancia: los comandos de una sola vez no se registran;
   solo procesos desprendidos que sobreviven al bash que los creó.
 
+## Lifecycle (D5, humano)
+
+El kill al cerrar la sesión es la red final, no el reloj. Ciclo de vida
+por proceso: **TTL 10 min, configurable, + renew** (elección agresiva
+del humano para laptops con poca batería):
+
+```
+spawn (bash) → ledger {pid, cmd, startedAt, TTL 10m}
+                ↓ reaper cada 2–5 min (en la extensión, como el scratch sweep)
+    TTL vencido sin renew → kill + aviso
+    task delivered → kill (los spawns mueren con su task)
+    sesión cerrada → kill
+```
+
+- **Renew**: el agente llama `spawns renew <id>` mientras el proceso lo
+  sea útil; nadie que lo renueve no muere. Un dev-server que la sesión
+  usa durante toda la tarea se renueva explícitamente en cada tramo; el
+  huérfano (nadie lo siguió usando) muere en su TTL.
+- **Reaper**: periódico, cada 2–5 min, corriendo desde la extensión
+  (mismo patrón que el sweep de scratch).
+- **Visibilidad**: `po-shell spawns` lista los vivos con edad y TTL
+  restante; el panel lo muestra.
+- Comandos de una sola vez no se registran; solo desprendidos que
+  sobreviven al bash que los creó.
+
 ## Non-goals
 
 - No matar procesos fuera de la sesión (los del humano).
