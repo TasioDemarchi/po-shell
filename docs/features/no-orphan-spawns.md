@@ -33,7 +33,7 @@ agente no se tocan.
 - Ledger: los PIDs registrados viven en el ledger del scratch dir de la
   sesión (le sumar `spawned: [{ pid, cmd, startedAt }]`).
 - Kill en el sweep: `sweepScratch` ya sabe si la sesión está viva
-  (`isProcessAlive`); al limpiarla, mata los PIDs registrados.
+  (`isProcessAlive`; EPERM significa vivo, no muerto — D1); al limpiarla, mata los PIDs registrados.
 - Cerrarle bien la elegancia: los comandos de una sola vez no se registran;
   solo procesos desprendidos que sobreviven al bash que los creó.
 
@@ -66,3 +66,7 @@ spawn (bash) → ledger {pid, cmd, startedAt, TTL 10m}
 
 - No matar procesos fuera de la sesión (los del humano).
 - No sandbox, no ptrace: advierte y registra (la invariant ya lo dice).
+
+## Decisions
+
+- D1 — Cerrar D5 antes del port: fix del probe EPERM, suite contra baseline real 26, po_shell_check, re-freeze y commit; después U4.

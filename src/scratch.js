@@ -3,6 +3,19 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { poShellHome } from "./project.js";
 import { ensureDir, expandHome, readJson, nowIso } from "./util.js";
+import { reapSpawns, isProcessAlive, DEFAULT_TTL_MS, REAPER_INTERVAL_MS } from "./spawns.js";
+export { reapSpawns, isProcessAlive, DEFAULT_TTL_MS, REAPER_INTERVAL_MS };
+
+/** Renew (extend TTL) of a single spawn by id. Returns the updated spawn or null. */
+export function renewSpawn(spawned, id) {
+  for (const spawn of spawned) {
+    if (spawn.id === id) {
+      spawn.renewedAt = new Date().toISOString();
+      return spawn;
+    }
+  }
+  return null;
+}
 
 export const SCRATCH_VERSION = 1;
 export const SESSION_PREFIX = "po-shell-";
@@ -195,16 +208,6 @@ export function cleanupSessionScratch(record) {
   return true;
 }
 
-export function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === "EPERM";
-  }
-}
-
 export function listScratch(env = process.env) {
   const root = scratchRoot(env);
   const dir = ledgerRoot(root);
@@ -254,6 +257,14 @@ export function sweepScratch(env = process.env, options = {}) {
       refused.push({ ...item, reason: "invalid scratch" });
       continue;
     }
+    // Kill any registered spawns before removing the scratch dir.
+    try {
+      if (Array.isArray(ledger.spawned)) {
+        killSpawned(ledger.spawned);
+      }
+    } catch {
+      // Best effort: a spawn kill must not block the sweep.
+    }
     if (cleanupSessionScratch({
       scratchDir: ledger.scratchDir,
       tempRoot: ledger.tempRoot,
@@ -297,3 +308,26 @@ export function formatSize(bytes) {
   }
   return `${value.toFixed(1)} ${units[unit]}`;
 }
+
+/** Kill a PID best-effort; returns true if it was alive and got killed. */
+function killBestEffort(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, "SIGTERM");
+    return true;
+  } catch {
+    // ESRCH = already gone; EPERM = alive but no permission.
+    return false;
+  }
+}
+
+export function killSpawned(spawned) {
+  const killed = [];
+  for (const spawn of spawned) {
+    if (Number.isInteger(spawn.pid) && spawn.pid > 0) {
+      if (killBestEffort(spawn.pid)) killed.push(spawn);
+    }
+  }
+  return killed;
+}
+

@@ -5,12 +5,14 @@ import { spawnSync } from "node:child_process";
 import { applyChecks, suggestChecks } from "./checks.js";
 import { MAP_FILE, buildMap, firstDifference } from "./code-map.js";
 import { costSummary, formatCredits } from "./costs.js";
+import { formatDuration } from "./minimal-ui.js";
 import { formatCommand, installMethod, installReport, renderInstallReport, uninstallPlan, updatePlan } from "./install.js";
 import { checkIntegrity, createBackup, fixIntegrity, listBackups, restoreBackup } from "./backup.js";
-import { directorySize, formatSize, listScratch, sweepScratch } from "./scratch.js";
+import { directorySize, formatSize, listScratch, sweepScratch, renewSpawn, reapSpawns, killSpawned, SCRATCH_VERSION } from "./scratch.js";
 import { cleanWorktrees, listWorktrees } from "./worktree.js";
 import { activeDirectives, getContext, searchContext } from "./context.js";
 import { indexProject } from "./indexer.js";
+import { nowIso } from "./util.js";
 import { listProjectStates, poShellHome, projectInfo, pruneProjectStates } from "./project.js";
 import { agentSettingsPath, applyUiMode, panelMode, setPanelMode, uiConfigPath, uiMode } from "./ui.js";
 import {
@@ -122,6 +124,7 @@ Uso:
   po-shell restore <backup-dir> --yes [--no-db] [--global] [--json]
   po-shell integrity [--fix] [--json]
   po-shell scratch [list|clean] [--force] [--json]
+  po-shell spawns [list|renew|clean] [--json]
   po-shell worktrees [list] [--json]
   po-shell worktrees clean [<name>|--all] [--yes] [--force] [--delete-branch] [--json]
   po-shell index [--rebuild] [--json]
@@ -780,6 +783,98 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
       console.log(`${status.padEnd(7)} ${item.ledger.scratchDir}${size}`);
     }
     return;
+  }
+
+  if (command === "spawns") {
+    const { options, positional } = parseOptions(rest);
+    const action = positional[0] ?? "list";
+    if (!["list", "renew", "clean"].includes(action)) return fail("uso: po-shell spawns [list|renew|clean] [--json]");
+
+    // Find the current session ledger via PO_SHELL_SCRATCH_ID
+    const env = process.env;
+    const scratchId = env.PO_SHELL_SCRATCH_ID;
+    const records = listScratch(env);
+    const session = scratchId
+      ? records.find((r) => r.ledger.id === scratchId)
+      : records.find((r) => r.live && r.valid);
+
+    if (action === "list") {
+      if (json) return console.log(JSON.stringify(records, null, 2));
+      if (!session) return console.log("(sin sesi\u00f3n con spawns registrados)");
+      const spawned = session.ledger.spawned;
+      if (!spawned || !spawned.length) return console.log("(sin spawns)");
+      const now = Date.now();
+      for (const s of spawned) {
+        const age = now - new Date(s.renewedAt || s.startedAt).getTime();
+        const ttlLeft = s.ttlMs - age;
+        const ageStr = formatDuration(age);
+        const ttlStr = ttlLeft > 0 ? `+${formatDuration(ttlLeft)}` : "expired";
+        const cmd = (s.cmd ?? "").slice(0, 50);
+        console.log(`${s.id.padEnd(10)} ${s.pid ?? "untracked"}  ${ageStr.padEnd(8)} ${ttlStr.padEnd(10)} ${cmd}`);
+      }
+      return;
+    }
+
+    if (action === "renew") {
+      const id = positional[1];
+      if (!id) return fail("uso: po-shell spawns renew <id>");
+      if (!session) return console.log("(sin sesi\u00f3n con spawns registrados)");
+      if (!session.ledger.spawned || !session.ledger.spawned.length) return fail("no hay spawns");
+      const updated = renewSpawn(session.ledger.spawned, id);
+      if (!updated) return fail(`spawn ${id} no encontrado`);
+      // Persist back to ledger
+      try {
+        const tmpPath = `${session.ledgerPath}.${process.pid}.tmp`;
+        fs.writeFileSync(tmpPath, `${JSON.stringify(session.ledger, null, 2)}\n`, {
+          encoding: "utf8",
+          mode: 0o600,
+          flag: "wx",
+        });
+        fs.renameSync(tmpPath, session.ledgerPath);
+      } catch {
+        // Best effort: renew already mutated the array
+      }
+      console.log(`renewed: ${id}`);
+      return;
+    }
+
+    if (action === "clean") {
+      if (!session) return console.log("(sin sesi\u00f3n con spawns registrados)");
+      const spawned = session.ledger.spawned;
+      if (!spawned || !spawned.length) return console.log("(sin spawns)");
+      const now = Date.now();
+      const result = reapSpawns(spawned, now);
+      // Kill the ones that were killed (expired or TTL exceeded)
+      if (result.killed.length) {
+        const toKill = spawned.filter((s) => result.killed.includes(s.id));
+        try { killSpawned(toKill); } catch {
+          // Best effort
+        }
+      }
+      // Filter out expired and killed
+      const keep = spawned.filter((s) => !result.expired.includes(s.id) && !result.killed.includes(s.id));
+      session.ledger.spawned = keep;
+      // Persist
+      try {
+        const tmpPath = `${session.ledgerPath}.${process.pid}.tmp`;
+        fs.writeFileSync(tmpPath, `${JSON.stringify(session.ledger, null, 2)}\n`, {
+          encoding: "utf8",
+          mode: 0o600,
+          flag: "wx",
+        });
+        fs.renameSync(tmpPath, session.ledgerPath);
+      } catch {
+        // Best effort
+      }
+      const lines = [];
+      if (result.alive.length) lines.push(`  vivos: ${result.alive.join(", ")}`);
+      if (result.killed.length) lines.push(`  matados: ${result.killed.join(", ")}`);
+      if (result.expired.length) lines.push(`  expirados: ${result.expired.join(", ")}`);
+      if (!lines.length) lines.push("(todo limpio)");
+      console.log(`spawns limpiados (${result.alive.length + result.killed.length + result.expired.length} procesados):`);
+      for (const line of lines) console.log(line);
+      return;
+    }
   }
 
   if (command === "map") {

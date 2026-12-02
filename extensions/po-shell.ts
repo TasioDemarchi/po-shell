@@ -9,7 +9,8 @@
 import { Type } from "typebox";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { Box, Container, Text } from "@earendil-works/pi-tui";
 import {
   cacheLabel,
@@ -38,7 +39,8 @@ import { activeDirectives, getContext, searchContext } from "../src/context.js";
 import { confirmDestructive, planApprovalTitle, PLAN_APPROVE, PLAN_REJECT } from "../src/confirm.js";
 import { buildMission, buildSubagentArgs, capReport, delegationMeta, partialReport, readContextFiles, runPiJson, usageTotal } from "../src/delegate.js";
 import { formatCredits, costSummary, recordCost } from "../src/costs.js";
-import { createSubagentScratch } from "../src/scratch.js";
+import { createSubagentScratch, listScratch, DEFAULT_TTL_MS, REAPER_INTERVAL_MS, reapSpawns, killSpawned, renewSpawn } from "../src/scratch.js";
+import { detectSpawns } from "../src/spawns.js";
 import { memoryAction, taskAction } from "../src/tool-defaults.js";
 import { PACKAGE_ROOT } from "../src/shell.js";
 import { mutatingCommand } from "../src/policy.js";
@@ -84,6 +86,45 @@ import { addDiscoveryBytes, bumpDiscovery } from "../src/discovery.js";
 
 function text(value: string) {
   return { content: [{ type: "text" as const, text: value }], details: undefined };
+}
+
+/** Atomic JSON write, mirrored from scratch.js writeJsonPrivate. */
+function writeJsonPrivate(file: string, value: unknown) {
+  ensureDir(path.dirname(file));
+  const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // Ya se renombró o nunca existió.
+    }
+    throw error;
+  }
+}
+
+/** Find a session scratch ledger by its id. */
+function findLedger(id: string) {
+  const items = listScratch();
+  return items.find((i) => i.ledger.id === id);
+}
+
+/** Best-effort pgrep for a command string; returns pid or null. */
+function pgrepCommand(firstToken: string): number | null {
+  try {
+    const out = execFileSync("pgrep", ["-f", firstToken.split(/\s+/)[0]], {
+      encoding: "utf8",
+      timeout: 500,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const line = out.trim().split(/\n/)[0];
+    const pid = Number(line);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
 }
 
 function snapshotTask(cwd: string, task: any) {
@@ -327,6 +368,9 @@ export default function poShellExtension(pi: ExtensionAPI) {
   let panel = panelMode(process.env);
   const liveChildren = new Map<string, { role: string; startedAt: number }>();
   let panelTimer: any = null;
+  let reaperTimer: any = null;
+  /** Last known session context for reaper notifications; guarded mutable. */
+  let lastCtx: any = null;
 
   function lastChecks(task: any) {
     const entries = Array.isArray(task?.evidence) ? task.evidence : [];
@@ -492,6 +536,72 @@ export default function poShellExtension(pi: ExtensionAPI) {
     return new Box(0, 1, (t) => theme.bg("customMessageBg", t), ...tinted.map((s: string) => new Text(s, 0, 0)));
   });
 
+  /** Reap expired/killed spawns from the live session ledger every REAPER_INTERVAL_MS. */
+  function startReaper() {
+    if (reaperTimer) return; // already running
+    try {
+      reaperTimer = setInterval(() => {
+        try {
+          // Read the live session ledger
+          const items = listScratch(process.env);
+          const targetId = process.env.PO_SHELL_SCRATCH_ID ?? "";
+          const liveItem = items.find(
+            (i) => i.live && i.ledger && i.ledger.id === targetId,
+          );
+          if (!liveItem) return; // no live session to reap
+
+          const spawned = liveItem.ledger.spawned || [];
+          if (!spawned.length) return; // nothing to reap
+
+          // Classify: alive / killed / expired
+          const result = reapSpawns(spawned);
+          if (!result.killed.length && !result.expired.length) return; // nothing changed
+
+          // Best-effort kill of the killed ones
+          for (const spawn of spawned) {
+            if (result.killed.includes(spawn.id) && Number.isInteger(spawn.pid) && spawn.pid > 0) {
+              try {
+                process.kill(spawn.pid, "SIGTERM");
+              } catch {
+                // Best effort: already gone or EPERM
+              }
+            }
+          }
+
+          // Persist: filter out killed + expired from ledger.spawned
+          const kept = spawned.filter(
+            (s) => !result.killed.includes(s.id) && !result.expired.includes(s.id),
+          );
+          if (kept.length !== spawned.length) {
+            liveItem.ledger.spawned = kept;
+            try {
+              writeJsonPrivate(liveItem.ledgerPath, liveItem.ledger);
+            } catch {
+              // A failed write must not block the reaper.
+            }
+          }
+
+          // Notify via last known ctx.ui only if the reference exists
+          if (lastCtx && lastCtx.hasUI && lastCtx.ui && (result.killed.length || result.expired.length)) {
+            try {
+              lastCtx.ui.notify(
+                `Spawns: ${result.killed.length} killed, ${result.expired.length} expired`,
+                "info",
+              );
+            } catch {
+              // notify must never throw
+            }
+          }
+        } catch {
+          // The reaper must never throw.
+        }
+      }, REAPER_INTERVAL_MS);
+      reaperTimer.unref?.();
+    } catch {
+      // Must never throw.
+    }
+  }
+
   pi.on("session_start", async (_event, ctx) => {
     minimal = uiMode(process.env) === "minimal";
     applyUi(ctx);
@@ -503,6 +613,24 @@ export default function poShellExtension(pi: ExtensionAPI) {
     hintCompactionLevel = "ok";
     hintCompactionShown = false;
     hintCompactionCount = 0;
+    // Store a reference to ctx.ui for reaper notifications (guarded mutable).
+    lastCtx = ctx;
+    // Start the spawn reaper if not already running.
+    startReaper();
+  });
+
+  pi.on("session_end", () => {
+    if (reaperTimer) {
+      clearInterval(reaperTimer);
+      reaperTimer = null;
+    }
+  });
+
+  pi.on("shutdown", () => {
+    if (reaperTimer) {
+      clearInterval(reaperTimer);
+      reaperTimer = null;
+    }
   });
 
   pi.registerCommand("ui", {
@@ -1868,6 +1996,57 @@ export default function poShellExtension(pi: ExtensionAPI) {
         return sum + Buffer.byteLength(part.text, "utf8");
       }, 0);
       if (bytes > 0) addDiscoveryBytes(ctx.cwd, event.toolName, activeTask(ctx.cwd), bytes);
+
+      // Spawn detection for bash: register long-lived processes.
+      if (event.toolName === "bash") {
+        try {
+          const cmd =
+            (event.args as any)?.command ??
+            (event.input as any)?.command ??
+            "";
+          if (typeof cmd === "string" && cmd.trim()) {
+            const spawns = detectSpawns(cmd);
+            if (spawns.length > 0) {
+              const sessionItem = findLedger(process.env.PO_SHELL_SCRATCH_ID ?? "");
+              if (sessionItem?.ledger) {
+                if (!Array.isArray(sessionItem.ledger.spawned)) {
+                  sessionItem.ledger.spawned = [];
+                }
+                for (const spawn of spawns) {
+                  const firstToken = spawn.cmd.split(/\s+/)[0];
+                  const pid = pgrepCommand(firstToken);
+                  sessionItem.ledger.spawned.push({
+                    id: randomUUID().slice(0, 8),
+                    pid: pid,
+                    cmd: spawn.cmd,
+                    kind: spawn.kind,
+                    startedAt: new Date().toISOString(),
+                    ttlMs: DEFAULT_TTL_MS,
+                  });
+                  const note = pid !== null
+                    ? `[spawn registered: ${spawn.cmd.slice(0, 60)} · pid ${pid} · ttl 10m · renew with: po-shell spawns renew <id>]`
+                    : `[spawn registered: ${spawn.cmd.slice(0, 60)} · ttl 10m (untracked) · renew with: po-shell spawns renew <id>]`;
+                  // Prepend the note to the result text the model sees.
+                  if (event.content && Array.isArray(event.content)) {
+                    const firstText = event.content.find((p: any) => p?.type === "text");
+                    if (firstText) {
+                      firstText.text = note + "\n" + firstText.text;
+                    }
+                  }
+                }
+                // Persist the ledger.
+                try {
+                  writeJsonPrivate(sessionItem.ledgerPath, sessionItem.ledger);
+                } catch {
+                  // A failed write must not block the tool call.
+                }
+              }
+            }
+          }
+        } catch {
+          // A spawn detection failure must never break the tool call.
+        }
+      }
     } catch {
       // Ignored on purpose: counting must never break a tool call.
     }
