@@ -99,7 +99,9 @@ cuerpo real del documento citado:
    implementan cuando se cree el task.
 2. Implementación (task #88, entregada): evaluación única de niveles, hint en
    cuadro de alerta, colores del footer, contador de compactaciones, `/hints`
-   con los copy por estado en inglés, tests y verificación en TUI real.
+   con los copy por estado en inglés, tests y verificación en TUI real (D4:
+   el diagnóstico posterior del hit ~87% confirmó que el trigger <90% es la
+   señal correcta; análisis en docs/features/cache-hit-87.md).
 3. El proceso-huérfano que motivó la pregunta de D3 se resolvió aparte
    (doc propia: no-orphan-spawns), no en esta feature.
 
@@ -108,3 +110,4 @@ cuerpo real del documento citado:
 - D1 — No implementar los triggers todavía: la doc de diseño docs/features/displays-triggers-cache-contexto.md queda como referencia para cuando se retome.
 - D2 — Diseño de triggers cerrado y aprobado: (a) escala ctx verde <30 / azul 30-50 / amarillo 50-70 / rojo ≥70; cache dim ≥90, amarillo <90 estable, rojo por invalidación repetida, cold cache sin color; (b) hint como mensaje del harness (negrita centrada, rules con color de alerta, sin ctrl+o, un disparo por cruce, solo el de mayor prioridad); (c) footer ctx/cache coloreado sincronizado por la misma evaluación; (d) comando /hints que devuelve siempre 3 bloques (ctx, cache, compactaciones) con mensaje por estado incluso en verde, iconos por severidad (✓/ℹ/⚠), estilo atenuado respecto de la alerta; (e) estado de hints en memoria de sesión; (f) compactaciones como señal propia: amarillo ≥3, rojo ≥5.
 - D3 — Movida a su propia feature doc: docs/features/no-orphan-spawns.md (registro + kill al cerrar la sesión).
+- D4 — D4: el hit ~87% es expected behavior — el harness no rompe el prefijo cacheable; el hit global baja por turnos fríos (pausas >TTL y post-compaction, 56% del uncached) y la cola per-turn (~1.7-6.5k según sesión). No se corrige nada; el trigger cache <90% ya implementado es la señal correcta; la doc docs/features/cache-hit-87.md queda como referencia.

@@ -57,11 +57,10 @@ max 356k).
 
 ## Decision
 
-D4 (humano): documentar como expected behavior, no corregir — el harness
-no rompe el prefijo; el hit baja por pausas/compacts y cola per-turn. El
-trigger cache <90% del diseño D2 (ya implementado) queda como la señal
-correcta: en régimen estable los turnos normales no bajan de ~96%; un
-régimen que baja <90% persistente sí exige mirar.
+D4 (humano): cerrar como expected behavior — no hay bug, el trigger cache
+<90% (D2, ya implementado) es la señal correcta; esta doc queda como
+referencia. La D4 la indexó el kernel en el doc de triggers; su análisis
+completo es esta doc.
 
 ## Follow-ups
 
