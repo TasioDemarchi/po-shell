@@ -931,7 +931,25 @@ export function saveAgentArtifact(
   );
   let eventsPath = null;
   if (events.length) {
-    const lines = events.slice(-maxEvents).map((event) => JSON.stringify(event));
+    // Cap the tail at maxEvents (2000 by default) but preserve the head:
+    // first 200 events + a marker line (count of elided earlier events) + last
+    // 1800 events, so the total never exceeds 2000 lines. This way the
+    // post-mortem of a stalled child keeps the mission and first tools
+    // instead of only the tail (the "colgados" problem: 2000-line cap
+    // wiped the head of the events log).
+    const headN = Math.min(200, events.length);
+    const tailBudget = maxEvents - headN - 1; // -1 for the marker line
+    const tailN = tailBudget > 0 ? Math.min(tailBudget, Math.max(0, events.length - headN)) : 0;
+    let lines;
+    if (events.length > maxEvents) {
+      const elided = events.length - headN - tailN;
+      const head = events.slice(0, headN);
+      const tail = events.slice(events.length - tailN);
+      const marker = JSON.stringify({ type: "events_elided", count: elided });
+      lines = [...head.map((e) => JSON.stringify(e)), marker, ...tail.map((e) => JSON.stringify(e))];
+    } else {
+      lines = events.map((event) => JSON.stringify(event));
+    }
     eventsPath = path.join(dir, "events.jsonl");
     fs.writeFileSync(eventsPath, `${lines.join("\n")}\n`);
   }

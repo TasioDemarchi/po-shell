@@ -94,6 +94,8 @@ each; context running out → the role for the next unit; verification of a high
 - The profile follows the risk: `low` edits in place, `medium` and `high` delegate the writes. The
   kernel enforces it.
 - Verify what comes back. `status: partial` means DONE WHEN was never confirmed: read the diff.
+- Missions are surgical: one unit each; disjoint ones split. `stalled` = died generating →
+  relaunch narrower.
 
 ## Done
 

@@ -471,6 +471,52 @@ test("partialReport does not attribute the parent's diff to the child", () => {
   assert.ok(!withDiff.includes("not attributable"));
 });
 
+test("runPiJson reports stalled when tools start but no turn_end fires", async () => {
+  // The child emits a tool_execution_start then dies without a single turn_end.
+  // This is the "colgado" pattern from the 78-run study: pure message_update
+  // stream killed before the provider can close a turn. Status is 'stalled' —
+  // distinct from turns_exceeded so the post-mortem doesn't count it as a
+  // budget miss.
+  const dir = tempDir("po-shell-stalled-");
+  const fake = fakePi(
+    dir,
+    [
+      `printf '%s\n' '{"type":"tool_execution_start","toolName":"read"}'`,
+      `printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"thinking..."}}'`,
+      "exit 0",
+    ].join("\n"),
+  );
+
+  const result = await runPiJson(dir, [], { env: envFor(fake), timeoutMs: 5000 });
+  assert.equal(result.status, "stalled");
+  assert.equal(result.turns, 0);
+  assert.equal(result.turnsExceeded, false);
+});
+
+test("runPiJson still yields turns_exceeded when turn_end events exist with the budget", async () => {
+  // Verify the normal budget path: turn_end sets turnsExceeded, child exits
+  // → 'turns_exceeded' status, not 'stalled'.  (The fake child may exit 0 —
+  // the stall guard requires turns === 0, so a child that emitted turn_end
+  // will never hit it.)
+  const dir = tempDir("po-shell-turns-exceeded-");
+  const fake = fakePi(
+    dir,
+    [
+      `printf '%s\n' '{"type":"turn_end"}'`,
+      "sleep 1",
+      "exit 0",
+    ].join("\n"),
+  );
+
+  const result = await runPiJson(dir, [], {
+    env: envFor(fake),
+    maxTurns: 1,
+    timeoutMs: 5000,
+  });
+  assert.equal(result.status, "turns_exceeded");
+  assert.equal(result.turnsExceeded, true);
+});
+
 test("runPiJson keeps the assistant notes that became a partial report", async () => {
   const dir = tempDir("po-shell-notes-");
   const fake = fakePi(

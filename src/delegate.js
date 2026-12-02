@@ -432,6 +432,10 @@ export function runPiJson(cwd, args, options = {}) {
     let aborted = false;
     let settled = false;
     let forceTimer = null;
+    // Track whether a tool execution was launched: a child that starts a tool
+    // but dies without completing a full turn is "stalled" (generation was
+    // under way) rather than truly exceeded or errored.
+    let toolsStarted = 0;
 
     const finish = () => {
       if (settled) return;
@@ -439,6 +443,38 @@ export function runPiJson(cwd, args, options = {}) {
       clearTimeout(timeoutTimer);
       if (forceTimer) clearTimeout(forceTimer);
       signal?.removeEventListener("abort", onAbort);
+      // Stalled: generation was under way (tools started) but no turn completed.
+      // The child started tool execution but died without a turn_end — the provider
+      // killed it while streaming thinking/tool deltas (the "colgados" from the
+      // 78-run study: pure message_update streams with zero turn_end). Status is
+      // distinct from turns_exceeded so the post-mortem and meta.json signal it.
+      // Guard: no timeout, no budget kill, no abort, zero turns, but at least one
+      // tool was launched.  (turnsExceeded can never be true here: it flips only
+      // via turn_end, which we require is absent.)
+      if (
+        !timedOut &&
+        !budgetExceeded &&
+        !aborted &&
+        turns === 0 &&
+        toolsStarted > 0
+      ) {
+        return resolve({
+          code: exitCode,
+          text: text || lastLiveText || liveText,
+          stderr,
+          events,
+          usage,
+          totalUsage,
+          outputTokens: outputSpent,
+          turns,
+          status: "stalled",
+          budgetExceeded,
+          turnsExceeded,
+          timedOut,
+          notes,
+        });
+      }
+
       const status = timedOut
         ? "timeout"
         : budgetExceeded
@@ -544,6 +580,12 @@ export function runPiJson(cwd, args, options = {}) {
         if (maxTurns && turns > maxTurns) {
           kill();
         }
+      }
+
+      // Track tool execution events: a stalled child starts a tool (generation)
+      // but the provider kills it before the next turn_end can complete the turn.
+      if (event.type === "tool_execution_start") {
+        toolsStarted += 1;
       }
 
       if (event.type === "agent_end" && !text && Array.isArray(event.messages)) {

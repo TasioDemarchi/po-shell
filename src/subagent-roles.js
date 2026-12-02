@@ -38,7 +38,7 @@ export const ROLE_RULES = {
     web: true,
     // Reads outside the repo only along the prefixes the mission grants.
     outside: "granted",
-    maxTurns: 16,
+    maxTurns: 24,
     timeoutSeconds: 420,
   },
   worker: {
