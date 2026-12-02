@@ -85,7 +85,8 @@ cuerpo real del documento citado:
   umbral; a la vez solo el hint de mayor prioridad; sin hint para cold cache.
 - **Footer**: `ctx` y `cache` coloreados del nivel (semántico del theme:
   `ok/dim`, azul `notice`, amarillo `warn`, rojo `urgent`), sincronizados con
-  el hint por una única función de evaluación.
+  el hint por una única función de evaluación. El color se aplica **antes** del
+  layout, así que cualquier medida de ancho (textWidth) ignora los escapes.
 - **`/hints`**: siempre tres bloques completos (ctx, cache, compactaciones),
   mensaje por estado incluso en verde («no hace falta nada»), iconos por
   severidad (`✓ ok`, `ℹ notice`, `⚠ warn/urgent`), marco igual a la alerta pero
@@ -104,6 +105,15 @@ cuerpo real del documento citado:
    señal correcta; análisis en docs/features/cache-hit-87.md).
 3. El proceso-huérfano que motivó la pregunta de D3 se resolvió aparte
    (doc propia: no-orphan-spawns), no en esta feature.
+4. Regresión de D2c (task #92): los colores de `cache`/`ctx` viajan como
+   escapes ANSI dentro de las partes y `textWidth` los contaba como columnas,
+   así que desde el primer turno (cuando `hintLevels` deja de ser null) el
+   bloque derecho se despegaba del borde y compactaba de más. `textWidth` ahora
+   ignora CSI/OSC, `stripAnsi` expone la forma plana y `cutWidth` corta sobre
+   ella; test de regresión con partes ya coloreadas en test/minimal-ui.test.js.
+   Verificado en pty real (tmux, 100 columnas): con `cache` y `ctx` coloreados
+   la línea mide 100 y el bloque derecho queda pegado al borde; el medidor
+   viejo reportaba 121 para esa misma fila.
 
 ## Decisions
 

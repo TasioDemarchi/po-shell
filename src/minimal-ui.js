@@ -834,18 +834,57 @@ const WIDE_RANGES = [
   [0x20000, 0x3fffd],
 ];
 
+const ESCAPE = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-_])/y;
+
+/** UTF-16 length of the escape sequence at `index`, or 0 if none. */
+function escapeLength(text, index) {
+  if (text.charCodeAt(index) !== 0x1b) return 0;
+  ESCAPE.lastIndex = index;
+  const match = ESCAPE.exec(text);
+  return match ? match[0].length : 1;
+}
+
 /**
- * Terminal columns of a string, not UTF-16 units: `📋` is one code point and two
- * columns, and a footer that trusts the unit count overflows the right edge.
- * Approximate on purpose: it covers the emoji and CJK ranges this chrome uses,
- * with no dependency and no grapheme table.
+ * Remove ANSI escape sequences (CSI SGR, OSC bell-terminated, two-byte escapes)
+ * and return the plain text.  The returned string has the same visible width
+ * as the original.
+ */
+export function stripAnsi(value) {
+  const text = String(value ?? "");
+  let plain = "";
+  for (let index = 0; index < text.length; ) {
+    const escaped = escapeLength(text, index);
+    if (escaped) {
+      index += escaped;
+      continue;
+    }
+    const char = String.fromCodePoint(text.codePointAt(index));
+    plain += char;
+    index += char.length;
+  }
+  return plain;
+}
+
+/**
+ * Terminal columns of a string, not UTF-16 units: escape sequences occupy zero
+ * columns, `📋` is one code point and two columns, and a footer that trusts the
+ * unit count overflows the right edge. Approximate on purpose: it covers the
+ * emoji and CJK ranges this chrome uses, with no dependency and no grapheme
+ * table.
  */
 export function textWidth(value) {
+  const text = String(value ?? "");
   let width = 0;
-  for (const char of String(value ?? "")) {
-    const code = char.codePointAt(0);
+  for (let index = 0; index < text.length; ) {
+    const escaped = escapeLength(text, index);
+    if (escaped) {
+      index += escaped;
+      continue;
+    }
+    const code = text.codePointAt(index);
+    const char = String.fromCodePoint(code);
+    index += char.length;
     if (code === 0x200d) continue;
-    // The emoji selector widens the glyph it follows, it does not add its own.
     if (code === 0xfe0f) {
       width += 1;
       continue;
@@ -928,9 +967,12 @@ export function taskLabel(task) {
 }
 
 function cutWidth(text, width) {
-  if (textWidth(text) <= width) return text;
+  const source = String(text ?? "");
+  if (textWidth(source) <= width) return source;
+  // Cortar el texto plano: un corte a través de un color dejaría medio escape,
+  // y el caller igual envuelve la línea en su color.
   let out = "";
-  for (const char of String(text ?? "")) {
+  for (const char of stripAnsi(source)) {
     if (textWidth(`${out}${char}…`) > width) break;
     out += char;
   }

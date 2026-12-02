@@ -35,6 +35,7 @@ import {
   shortModel,
   shortPath,
   shouldShowPanel,
+  stripAnsi,
   taskLabel,
   textWidth,
   toolStyle,
@@ -522,6 +523,82 @@ test("textWidth counts columns, not code points", () => {
   assert.equal(textWidth("📋 ready"), 8);
   assert.equal(textWidth("✏️"), 2);
   assert.equal(textWidth(""), 0);
+});
+
+test("textWidth ignores ANSI escapes and equals the plain text width", () => {
+  const plain = "cache 90% · ctx 12%";
+  const dimmed = `\u001b[2m${plain}\u001b[0m`;
+  assert.equal(textWidth(dimmed), textWidth(plain));
+
+  const bold = `\u001b[1mctx 12%\u001b[0m`;
+  assert.equal(textWidth(bold), textWidth("ctx 12%"));
+
+  // OSC escapes (window title) — should also be zero width
+  const osc = `\u001b]0;hello\u0007world`;
+  assert.equal(textWidth(osc), textWidth("world"));
+
+  // Two-byte escape
+  const twoByte = `\u001bSworld`;
+  assert.equal(textWidth(twoByte), textWidth("world"));
+
+  // Mixed: emoji survives, CJK survives
+  const mixed = `\u001b[2m📋 done\u001b[0m · \u001b[1m中\u001b[0m`;
+  assert.equal(textWidth(mixed), textWidth("📋 done · 中"));
+  assert.equal(textWidth("📋 done · 中"), 12);
+});
+
+test("stripAnsi returns plain text without escape sequences", () => {
+  assert.equal(stripAnsi("hello"), "hello");
+  assert.equal(stripAnsi("\u001b[2mhello\u001b[0m"), "hello");
+  assert.equal(stripAnsi("\u001b[1;31mred\u001b[0m"), "red");
+  assert.equal(stripAnsi("\u001b]0;title\u0007text"), "text");
+  assert.equal(stripAnsi("\u001bStext"), "text");
+  // Multiple escapes interleaved
+  assert.equal(stripAnsi("\u001b[2m\u001b[1ma\u001b[0mb\u001b[2mc\u001b[0m"), "abc");
+});
+
+test("footerLine with coloured right parts fits exactly (regression)", () => {
+  // Simulate the extension already wrapping right parts in color escapes.
+  // `cache 90%` is dim, `ctx 12%` is bold.
+  const blocks = {
+    left: [
+      { text: "~/dev/po-shell" },
+      { text: "main" },
+      { text: "📋 ready" },
+    ],
+    right: [
+      { text: "\u001b[2mcache 90%\u001b[0m", keep: true },
+      { text: "\u001b[1mctx 12%\u001b[0m", keep: true },
+      { text: "flash" },
+    ],
+  };
+  const width = 120;
+  const line = footerLine(blocks, { width });
+  // textWidth ignores escapes, so the line must be exactly `width` columns
+  assert.equal(textWidth(line), width, `line is ${textWidth(line)} cols, expected ${width}`);
+  // The line ends with the plain-text of the last right part (flush right).
+  assert.ok(
+    line.endsWith("flash"),
+    `line should end with plain "flash", got: ${JSON.stringify(line.slice(-10))}`,
+  );
+  // Strip escapes and verify the visible portion matches the expected layout.
+  const plainLine = stripAnsi(line);
+  const expected = `${"~/dev/po-shell · main · 📋 ready"}${" ".repeat(
+    Math.max(FOOTER_GAP, width - textWidth("~/dev/po-shell · main · 📋 ready") - textWidth("cache 90% · ctx 12% · flash")),
+  )}${"cache 90% · ctx 12% · flash"}`;
+  assert.equal(plainLine, expected);
+});
+
+test("footerLine with coloured parts never compact what fits", () => {
+  // Narrow width that still fits all parts (escapes add bytes but no visible columns)
+  const blocks = {
+    left: [{ text: "proj" }],
+    right: [{ text: "\u001b[2mv\u001b[0m" }],
+  };
+  const line = footerLine(blocks, { width: 40 });
+  assert.equal(textWidth(line), 40);
+  assert.ok(stripAnsi(line).includes("proj"));
+  assert.ok(stripAnsi(line).includes("v"));
 });
 
 test("footerLine puts the project left and the model right", () => {
