@@ -116,6 +116,9 @@ estructurada, reporte parcial, reviewer que ejecuta, worktree opt-in, memoria re
 y `web_fetch` acotado (solo destinos públicos, redirects re-validados, topes y presupuesto de egress).
 La task activa es la que se nombra, el estado muestra las otras en curso, y el riesgo de una task solo
 sube: llegar a `high` a mitad de task re-arma la aprobación (`docs/features/risk-escalation.md`).
+Los checks corren con el env de la sesión saneado (`checkEnv`: fuera `PO_SHELL_SCRATCH_ID`,
+`PO_SHELL_SHELL`, `PO_SHELL_TMP` y el `TMPDIR` que apunte al scratch), así que un rojo de `npm test`
+dentro de una sesión es un rojo real.
 
 ### Pendiente
 
@@ -124,8 +127,6 @@ sube: llegar a `high` a mitad de task re-arma la aprobación (`docs/features/ris
 | **URGENTE: cache no supera ~87%** | Analizar si el harness rompe el prefijo cacheable. Sospechas: el `<po_shell_state>` por turno es mensaje nuevo (no rompe cache pero suma tokens uncached en la cola — puede que 87% sea el esperado para un harness con estado per-turn); directivas variables; checkpoint tras compaction. Medir con `usage.cacheRead`/`cacheWrite` por turno contra el prefijo teórico. Contexto: `state/urgent-next-session` en memoria. |
 | **Hecho: subagentes sin turnos suficientes** | El tope de turnos se fue (D2, `#91`): no hay `max_turns`, corta el watchdog de silencio (4 min idle, 30 min con tool en vuelo) y el deadline absoluto de 30 min. Medición y remedios de los 108 runs: `docs/features/subagent-limits-gentle.md`. |
 | Spawns sin huérfanos (D3/D5) | Entregado en `9b49756`: `detectSpawns` + ledger `spawned` con TTL 10 min + reaper cada 3 min + `po-shell spawns list\|renew\|clean`. Diseño: `docs/features/no-orphan-spawns.md`. |
-| `npm test` se envenena con el env de la sesión | Corrido desde dentro de una sesión hereda `PO_SHELL_SCRATCH_ID`/`PO_SHELL_TMP`/`TMPDIR` y da 26–71 rojos espurios (ENOENT de scratch, indexer, `docs/code-map.md`). Con `env -u PO_SHELL_SCRATCH_ID -u PO_SHELL_TMP -u PO_SHELL_SHELL -u TMPDIR npm test` son **510/510 verdes**. Arreglar del lado de `po_shell_check` (sanear el env de los checks) y documentar el comando. Mientras tanto: no leas un rojo de `npm test` como baseline real. |
-
 ### Pendiente (sin urgencia)
 
 | Item | Descripción |

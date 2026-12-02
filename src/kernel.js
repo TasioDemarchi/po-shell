@@ -13,6 +13,7 @@ import {
   writeJson,
 } from "./util.js";
 import { DEFAULT_POLICY, evaluateToolCall, deniedCommand, deniedPath } from "./policy.js";
+import { scratchRoot } from "./scratch.js";
 import { shellWriteTargets, withinSurfaces } from "./subagent-policy.js";
 import {
   appendDecision,
@@ -964,6 +965,39 @@ export function saveAgentArtifact(
 
 /* ------------------------------- checks --------------------------------- */
 
+/**
+ * Environment for a check command.
+ *
+ * A check runs the project's own suite, not the harness, so it must not inherit
+ * the session scratch: a suite that sees `TMPDIR` inside the scratch lands its
+ * fixtures where the harness later deletes them, and fails on paths that were
+ * never the project's. `PO_SHELL_HOME` and `PO_SHELL_TMP_ROOT` are configuration,
+ * not session state, and stay.
+ *
+ * The scratch can be named two ways: `PO_SHELL_TMP` in a shell child, or only
+ * `TMPDIR` inside the scratch root in the process that owns the session.
+ */
+export function checkEnv(env = process.env) {
+  const next = { ...env };
+  const roots = [env.PO_SHELL_TMP, scratchRoot(env)]
+    .filter(Boolean)
+    .map((root) => path.resolve(String(root)));
+  delete next.PO_SHELL_SCRATCH_ID;
+  delete next.PO_SHELL_SHELL;
+  delete next.PO_SHELL_TMP;
+  // Only the scratch and what lives inside it: a TMPDIR the human set for
+  // another reason is theirs and stays.
+  if (next.TMPDIR) {
+    const tmp = path.resolve(next.TMPDIR);
+    const inside = roots.some((root) => {
+      const rel = path.relative(root, tmp);
+      return !rel.startsWith("..") && !path.isAbsolute(rel);
+    });
+    if (inside) delete next.TMPDIR;
+  }
+  return next;
+}
+
 export function runChecks(cwd, commands = null, env = process.env) {
   const config = loadConfig(cwd, env);
   const list = commands?.length ? commands : config.checks;
@@ -988,7 +1022,7 @@ export function runChecks(cwd, commands = null, env = process.env) {
       shell: true,
       encoding: "utf8",
       timeout: 15 * 60 * 1000,
-      env: process.env,
+      env: checkEnv(env),
     });
     const ok = proc.status === 0;
     return {
