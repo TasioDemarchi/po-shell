@@ -11,8 +11,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { Box, Container, Text } from "@earendil-works/pi-tui";
+import { Container, Text } from "@earendil-works/pi-tui";
 import {
+  alertWidth,
   cacheLabel,
   contextLabel,
   createRecencyGate,
@@ -525,27 +526,35 @@ export default function poShellExtension(pi: ExtensionAPI) {
 
   /* --------------------- message renderer (po-shell-hint) --------------------- */
 
-  pi.registerMessageRenderer("po-shell-hint", (message: any, _ctx: any, theme: any) => {
-    const role = hintLevelRole(message?.details?.level ?? "warn");
-    const width = Math.max(60, Math.min(120, process.stdout.columns || 80));
-    const block = hintBlock(message.details.level, String(message.content), width, { muted: false });
-    const tinted = block.lines.map((line: string) => theme.fg(role, line));
-    return new Box(0, 1, (t) => theme.bg("customMessageBg", t), ...tinted.map((s: string) => new Text(s, 0, 0)));
-  });
+  /**
+   * The alert block, re-measured on every paint: a component built once keeps
+   * the width it was created with, so shrinking the terminal left the rules
+   * overflowing. `render(width)` gets the width Pi is painting into.
+   */
+  function hintBlockComponent(level: string, text: string, theme: any) {
+    const role = hintLevelRole(level);
+    return {
+      render(width: number) {
+        const columns = alertWidth(width || process.stdout.columns);
+        const block = hintBlock(level, text, columns, { muted: false });
+        return [
+          "",
+          ...block.lines.map((line: string) => theme.bg("customMessageBg", theme.fg(role, line))),
+          "",
+        ];
+      },
+      invalidate() {},
+    };
+  }
+
+  pi.registerMessageRenderer("po-shell-hint", (message: any, _ctx: any, theme: any) =>
+    hintBlockComponent(String(message?.details?.level ?? "warn"), String(message.content ?? ""), theme),
+  );
 
   /** The alert as a TUI entry: it never reaches the model (D6). */
-  pi.registerEntryRenderer("po-shell-hint", (entry: any, _options: any, theme: any) => {
-    const level = String(entry?.data?.level ?? "warn");
-    const text = String(entry?.data?.text ?? "");
-    const role = hintLevelRole(level);
-    const width = Math.max(60, Math.min(120, process.stdout.columns || 80));
-    const block = hintBlock(level, text, width, { muted: false });
-    // Children go in with addChild: a Box built with them in the constructor
-    // paints nothing as an entry renderer, and Pi swallows the failure.
-    const box = new Box(0, 1, (t: string) => theme.bg("customMessageBg", t));
-    for (const line of block.lines) box.addChild(new Text(theme.fg(role, line), 0, 0));
-    return box;
-  });
+  pi.registerEntryRenderer("po-shell-hint", (entry: any, _options: any, theme: any) =>
+    hintBlockComponent(String(entry?.data?.level ?? "warn"), String(entry?.data?.text ?? ""), theme),
+  );
 
   /** Reap expired/killed spawns from the live session ledger every REAPER_INTERVAL_MS. */
   function startReaper() {

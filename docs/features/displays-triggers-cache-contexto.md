@@ -147,6 +147,23 @@ cuerpo real del documento citado:
    del renderer: `Box` con hijos por constructor no pinta nada como entry (Pi
    traga el fallo, la entry queda en blanco) y con `addChild` pinta el bloque
    completo, warn en amarillo y urgent en rojo.
+7. Ancho del aviso en terminales angostas (task #95): los dos renderers
+   calculaban `Math.max(60, min(120, columns))`, así que en una terminal de 40
+   columnas el bloque medía 60 y las rules se salían del ancho; encima
+   `hintBlock` recortaba el texto con `…` en una sola línea aunque hubiera lugar
+   para envolverlo. Ahora `alertWidth` (puro, en src/minimal-ui.js) mide la
+   terminal con piso 20 y techo 120 (`0` o sin tty cae en 80) y `hintBlock`
+   envuelve por palabras: la primera línea lleva el icono, las siguientes se
+   centran solas, y una palabra más ancha que el bloque se recorta con `…` en
+   vez de desbordar; un texto vacío sigue devolviendo tres líneas. Además los
+   dos renderers devuelven un componente que mide **en cada pintada**
+   (`render(width)`), no un `Box` con `Text` de ancho fijo: medido en pty, un
+   bloque creado a 100 columnas se quedaba en 100 al achicar la ventana a 40 y
+   desbordaba, y con el componente refluye a 40 (envuelto, sin desborde) y
+   vuelve a 100 al agrandar. Verificado en pty real con la copia literal del
+   renderer: 100 → 40 → 100, warn en amarillo (`38;5;3`), y tests de
+   `alertWidth` y del wrap (40 columnas, palabra impronunciable, texto vacío)
+   en `test/minimal-ui.test.js`.
 
 ## Decisions
 

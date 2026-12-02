@@ -1080,6 +1080,24 @@ export function panelRowChildren(children) {
 
 /* ---------------------------- hintBlock ---------------------------- */
 
+/** An alert narrower than this is unreadable; wider than the cap it is a wall of
+ * dashes on an ultra-wide screen. */
+export const ALERT_MIN_COLUMNS = 20;
+export const ALERT_MAX_COLUMNS = 120;
+
+/**
+ * Width of an alert block: the terminal, clamped. A real terminal is never
+ * narrower than the minimum, but a reported 0 (no tty, tests) falls back to 80.
+ *
+ * @param {number} columns
+ * @returns {number}
+ */
+export function alertWidth(columns) {
+  const value = Math.trunc(Number(columns)) || 0;
+  if (value <= 0) return 80;
+  return Math.max(ALERT_MIN_COLUMNS, Math.min(ALERT_MAX_COLUMNS, value));
+}
+
 /** Severity icon per level (used in muted blocks). */
 const HINT_ICONS = {
   ok: "✓",
@@ -1133,31 +1151,76 @@ export function hintBlock(level, text, width, options = {}) {
     iconPrefix = `${icon} `;
   }
 
-  let visible = `${iconPrefix}${textStr}`;
-  // Clip so the body never exceeds `width` columns.
-  if (textWidth(visible) > width) {
-    let trimmed = "";
-    for (const ch of visible) {
-      if (textWidth(`${trimmed}${ch}`) >= width - 1) break;
-      trimmed += ch;
-    }
-    visible = `${trimmed}…`;
-  }
-  // Center the visible text (icon + body) within the full width.
-  const pad = Math.max(0, Math.floor((width - textWidth(visible)) / 2));
-  const centerText = `${" ".repeat(pad)}${visible}${" ".repeat(Math.max(0, width - pad - textWidth(visible)))}`;
+  // Split text into words for wrapping.
+  const words = textStr.split(/\s+/).filter(Boolean);
 
-  // Top and bottom rules are plain ─ lines — no role prefix.
-  // The extension applies theme.fg(role, line) per line itself.
+  // Build wrapped body lines greedily.  First line gets the icon prefix.
+  const bodyLines = [];
+
+  for (let i = 0; i < words.length; i++) {
+    if (bodyLines.length === 0) {
+      // First line gets the icon prefix.
+      let line = iconPrefix + words[i];
+      if (textWidth(line) > width) {
+        // First word itself exceeds width; clip it.
+        let clipped = "";
+        for (const ch of words[i]) {
+          if (textWidth(iconPrefix + clipped) >= width - 1) break;
+          clipped += ch;
+        }
+        line = iconPrefix + clipped + "…";
+        bodyLines.push(line);
+        continue;
+      }
+      // Greedily add more words to this line.
+      while (i + 1 < words.length && textWidth(line + " " + words[i + 1]) <= width) {
+        line += " " + words[++i];
+      }
+      bodyLines.push(line);
+    } else {
+      // Subsequent lines: no icon prefix.
+      let line = words[i];
+      if (textWidth(line) > width) {
+        // Single word too long; clip it.
+        let clipped = "";
+        for (const ch of words[i]) {
+          if (textWidth(clipped) >= width - 1) break;
+          clipped += ch;
+        }
+        line = clipped + "…";
+      }
+      while (i + 1 < words.length && textWidth(line + " " + words[i + 1]) <= width) {
+        line += " " + words[++i];
+      }
+      bodyLines.push(line);
+    }
+  }
+
+  // If no body line was produced (empty / whitespace-only text), push one
+  // empty string so the block always has [topRule, oneBody, bottomRule].
+  if (bodyLines.length === 0) {
+    bodyLines.push("");
+  }
+
+  // Center each body line.  Use Math.max(1, width) so that even when
+  // width ≤ 0 the body line stays a single padded string (not stripped away
+  // by the guard that only draws rules for width > 0).
+  const floor = Math.max(1, width);
+  const centerLine = (line) => {
+    const pad = Math.max(0, Math.floor((floor - textWidth(line)) / 2));
+    return `${" ".repeat(pad)}${line}${" ".repeat(Math.max(0, floor - pad - textWidth(line)))}`;
+  };
+
+  // Top and bottom rules — only when width is positive.
   const lineTop = width > 0 ? "─".repeat(width) : "";
-  const lineBody = width > 0 ? centerText.padEnd(width) : "";
+  const ruleBodyLines = bodyLines.map(centerLine);
   const lineBottom = width > 0 ? "─".repeat(width) : "";
 
   return {
     level,
     muted,
-    lines: [lineTop, lineBody, lineBottom],
-    text: [lineTop, lineBody, lineBottom].join("\n"),
+    lines: [lineTop, ...ruleBodyLines, lineBottom],
+    text: [lineTop, ...ruleBodyLines, lineBottom].join("\n"),
   };
 }
 export function panelRowEvidence(state = {}) {

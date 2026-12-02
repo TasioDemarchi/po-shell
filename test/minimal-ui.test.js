@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ALERT_MAX_COLUMNS,
+  ALERT_MIN_COLUMNS,
   FOOTER_GAP,
   FRAME_BODY_MAX,
   FRAME_HINT,
   TOOL_STYLE,
+  alertWidth,
   cacheLabel,
   contextLabel,
   createRecencyGate,
@@ -1239,10 +1242,10 @@ test("hintBlock draws a block with correct width", () => {
 test("hintBlock centers the text between horizontal rules", () => {
   const width = 40;
   const block = hintBlock("ok", "centered text", width);
-  const bodyLine = block.lines[1];
-  assert.ok(bodyLine.includes("centered text"));
+  const bodyLines = block.lines.slice(1, -1);
+  assert.ok(bodyLines.join(" ").includes("centered text"));
   // Top and bottom are plain horizontal rules — no role prefix.
-  assert.ok(bodyLine !== block.lines[0] && bodyLine !== block.lines[2]);
+  assert.ok(bodyLines[0] !== block.lines[0] && bodyLines[0] !== block.lines[2]);
   assert.ok(block.lines[0].startsWith("─"), "top line is a rule");
   assert.ok(block.lines[2].startsWith("─"), "bottom line is a rule");
 });
@@ -1274,6 +1277,7 @@ test("hintBlock muted variant is dimmer", () => {
   // Both muted and bright rules are plain dashes — no role prefix.
   // The extension applies theme.fg(role, line) per line itself.
   assert.ok(muted.lines[0].startsWith("─"), "muted top rule is plain dashes");
+  // For short messages: body is at index 1, bottom rule at index 2.
   assert.ok(muted.lines[2].startsWith("─"), "muted bottom rule is plain dashes");
   assert.ok(bright.lines[0].startsWith("─"), "bright top rule is plain dashes");
   assert.ok(bright.lines[2].startsWith("─"), "bright bottom rule is plain dashes");
@@ -1318,4 +1322,77 @@ test("hintBlock each line is exactly width via textWidth", () => {
       );
     }
   }
+});
+
+/* ---------------------------- alertWidth ---------------------------- */
+
+test("alertWidth returns clamped values", () => {
+  assert.equal(alertWidth(100), 100);
+  assert.equal(alertWidth(40), 40);
+  assert.equal(alertWidth(300), ALERT_MAX_COLUMNS);
+  assert.equal(alertWidth(0), 80);
+  assert.equal(alertWidth(undefined), 80);
+  assert.equal(alertWidth(10), ALERT_MIN_COLUMNS);
+});
+
+/* ---------------------------- hintBlock wrapping ---------------------------- */
+
+test("hintBlock wraps long text on word boundaries", () => {
+  const msg = "3 compactions · quality degrades · close the topic";
+  const block = hintBlock("warn", msg, 40);
+  // More than one body line (top rule + bottom rule + at least 2 body lines).
+  assert.ok(block.lines.length > 3, "has multiple body lines");
+  // Every line is exactly 40 columns.
+  for (const line of block.lines) {
+    assert.equal(textWidth(line), 40, `line is 40: "${line}"`);
+  }
+  // No ellipsis — text wrapped, nothing was clipped.
+  for (const line of block.lines) {
+    assert.ok(!line.includes("…"), `no ellipsis in line: "${line}"`);
+  }
+  // Concatenation of body words (excluding icon) equals original message words.
+  const bodyLines = block.lines.slice(1, -1);
+  const bodyWords = bodyLines.flatMap((l) => l.split(/\s+/).filter(Boolean)).filter((w) => w !== "⚠");
+  const msgWords = msg.split(/\s+/);
+  assert.deepEqual(bodyWords, msgWords, "body words match original");
+});
+
+test("hintBlock clips a single word wider than width", () => {
+  const longWord = "x".repeat(50);
+  const block = hintBlock("ok", longWord, 40);
+  // Exactly one body line (the word can't be split).
+  assert.equal(block.lines.length, 3, "three lines: rule, text, rule");
+  // Body line content (stripped) ends with ellipsis.
+  assert.ok(block.lines[1].trimEnd().endsWith("…"), "body line clipped with ellipsis");
+  // Body line is exactly 40 columns.
+  assert.equal(textWidth(block.lines[1]), 40, "body line is 40 columns");
+});
+
+test("hintBlock short message returns exactly three lines", () => {
+  const block = hintBlock("warn", "compact soon", 40);
+  assert.equal(block.lines.length, 3, "three lines: rule, text, rule");
+  for (const line of block.lines) {
+    assert.equal(textWidth(line), 40, "line is exactly 40 columns");
+  }
+});
+
+test("hintBlock with empty or whitespace-only text still returns three lines", () => {
+  // Empty string: no words, so bodyLines stays empty → must push one empty body line.
+  const blockEmpty = hintBlock("warn", "", 40);
+  assert.equal(blockEmpty.lines.length, 3, "three lines: rule, empty body, rule");
+  for (const line of blockEmpty.lines) {
+    assert.equal(textWidth(line), 40, "line is exactly 40 columns");
+  }
+  assert.equal(blockEmpty.lines[1], "".padEnd(40, " "), "middle body line is blank (space-padded)");
+
+  // Whitespace-only string: same behaviour.
+  const blockWhitespace = hintBlock("warn", "   ", 40);
+  assert.equal(blockWhitespace.lines.length, 3, "three lines: rule, empty body, rule");
+  for (const line of blockWhitespace.lines) {
+    assert.equal(textWidth(line), 40, "line is exactly 40 columns");
+  }
+
+  // width 0: no throw, still 3 lines.
+  const blockZero = hintBlock("warn", "x", 0);
+  assert.equal(blockZero.lines.length, 3, "three lines even when width is 0");
 });
