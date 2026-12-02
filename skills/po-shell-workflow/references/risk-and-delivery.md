@@ -52,6 +52,9 @@ this adds the operational detail.
 
 ## At close
 
+- Task in the right phase, with a passing check that ran after the work started.
+- Decisions captured with ids; memory saved if durable (`po_shell_memory`).
+- `git status --short` shows no scratch; `po-shell integrity` passes if state was touched.
 - `po_shell_memory` with `action: "save"`: What / Why / Where / Learned.
 - `po_shell_task` -> `phase: "delivered"`.
 - If something remains pending, write it in `next`.

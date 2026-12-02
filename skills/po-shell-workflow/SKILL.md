@@ -32,6 +32,7 @@ A single `high` trigger is enough. Unsure between `medium` and `high`: choose `h
 ## Pointers
 
 - Task lifecycle, approvals and checks: `references/risk-and-delivery.md`
+- Which tool when, and how to move the turn: `references/routing.md`
 - Decisions: `references/decisions.md`
 - Recovery, backups and scratch: `references/recovery-and-scratch.md`
 - Delegation in full: `references/delegation.md`

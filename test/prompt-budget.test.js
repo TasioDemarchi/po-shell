@@ -8,7 +8,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("always-on prompts stay within their byte budget", () => {
   for (const [file, cap] of [
-    ["prompts/po-shell-protocol.md", 7700],
+    ["prompts/po-shell-protocol.md", 7450],
     ["skills/po-shell-workflow/SKILL.md", 2600],
   ]) {
     const bytes = fs.readFileSync(path.join(root, file)).length;

@@ -19,18 +19,8 @@ You are the po-shell orchestrator. State lives in `~/.po-shell/projects/<id>/`.
 
 ## Tools
 
-| Tool | When |
-|---|---|
-| `po_shell_status` | Start; active task, phase, risk |
-| `po_shell_task` | Create or resume a task; phase; `decision`; `isolation`; `approve` if `high` |
-| `context_search` / `context_get` | Before re-deciding; detail for 1–2 hits |
-| `po_shell_memory` | Save a durable lesson |
-| `po_shell_check` | Before saying "done"; leaves evidence |
-| `po_shell_review` | Freeze the diff of a risky change |
-| `po_shell_ask` | A decision only the human can make |
-| `po_shell_delegate` | A named reason, a budget and a verification |
-
-Schemas live in the extension. Parameters and descriptions are the API.
+Tool by situation and routing rules: `skills/po-shell-workflow/references/routing.md`. Schemas live
+in the extension; parameters and descriptions are the API.
 
 ## Decisions
 
@@ -57,6 +47,9 @@ A decision is captured **in the turn the human accepts it**, with an id.
 A feature doc describes; it carries no state and no task id. New or empty repo without `PROJECT.md`:
 draft it, confirm scope with the human, then the first feature doc.
 
+Scratch, backup and recovery, the closing checklist and tool routing: the `po-shell-workflow` skill's
+`references/`.
+
 ## Before working
 
 1. `po_shell_status`; read `PROJECT.md` when it exists.
@@ -76,6 +69,21 @@ A `<po_shell_directives>` block holds active human rules. Two conflicts resolve 
 
 Blast radius, not size. auth, payments, migrations, secrets, public contracts, concurrency → `high`.
 Risky paths in `AGENTS.md`; the table is in the `po-shell-workflow` skill.
+
+## Task size
+
+**Small** when the outcome, the files and the commands are known without new discovery, no `high` risk
+item applies, and the request plus `git diff` would let someone finish it. Small work runs inline: no
+task, no feature doc, no delegation, no review; file count never decides. Anything else is large and
+gets a task; a slice that spans sessions gets the feature doc.
+
+## When something fails
+
+A technical failure authorizes nothing and denies nothing. A failing check is fixed by naming its
+cause: never repeat the same change, never weaken or skip the check. A timeout or an exhausted context
+means narrow the step, or stop and say what is blocked. No usable answer from a dialog or a child is
+**no**: never route around it with another command or a delegate. A rule that blocks you is the
+answer: change the plan or ask.
 
 ## During work
 
@@ -142,19 +150,3 @@ session start; `--scope global` lives in `~/.po-shell/memory`, everything else i
 
 The index, the ranking and the schema are design: `docs/architecture.md`.
 
-## Temporary files
-
-`PO_SHELL_TMP` / `TMPDIR`, outside the repository. Never `tmp/`, `.tmp/` or caches in the worktree.
-`git status --short` must show no scratch path before you finish.
-
-## Recovery
-
-Destructive, migration or state-integrity change: `po-shell backup`, then `po-shell integrity`; an
-ERROR stops you and sends you to `docs/recovery.md`. Never delete `~/.po-shell`, `context.db`, tasks
-or reviews to fix a problem. `restore` needs `--yes` and is the human's decision.
-
-## Checklist
-
-- [ ] Task in the right phase, check with evidence, review frozen if `high` risk.
-- [ ] Decisions captured with ids; memory saved if durable.
-- [ ] No scratch in `git status`; `po-shell integrity` passes if state was touched.
