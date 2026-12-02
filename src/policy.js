@@ -12,6 +12,13 @@ export const DEFAULT_POLICY = {
     "**/*.p12",
     "**/*.pfx",
     "**/secrets/**",
+    // Credential files that are not `.env` but are just as sensitive: cloud
+    // sessions, package registries and tool auth stores.
+    "**/auth.json",
+    "**/.npmrc",
+    "~/.netrc",
+    "~/.docker/config.json",
+    "~/.config/gcloud/**",
     "~/.ssh/**",
     "~/.aws/**",
     "~/.gnupg/**",
